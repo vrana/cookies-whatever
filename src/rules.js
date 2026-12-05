@@ -2,7 +2,7 @@
 // usage stats in chrome.storage.local (sync has tight write quotas).
 
 export const DEFAULT_SETTINGS = {
-	choice: 'reject', // what to click from shared rules and the autoconsent fallback: 'reject' | 'accept' | 'any'
+	choice: 'reject', // what to click where both are known, from shared rules and the autoconsent fallback: 'reject' | 'accept' | 'any'
 	autoconsent: true, // DuckDuckGo autoconsent fallback for sites without a rule
 	heuristics: false, // autoconsent heuristic detection of unknown banners
 	disabledSites: [], // top-level hosts where nothing runs
@@ -14,6 +14,36 @@ export const DEFAULT_SETTINGS = {
 
 export function normHost(host) {
 	return (host || '').toLowerCase().replace(/^www\./, '');
+}
+
+/** The banner a rule belongs to: its frame host and anchor. A banner has at most one own rule per action. */
+export function bannerOf(rule) {
+	return JSON.stringify([rule.host, rule.container || rule.hosts?.[0] || '']);
+}
+
+/**
+ * Own rules to replay. Where both Accept and Reject were taught for one banner, the preference picks one;
+ * with 'any', the one taught last. A banner with one action keeps clicking it whatever the preference.
+ */
+export function pickOwn(rules, choice) {
+	const byBanner = new Map();
+	for (const r of rules) byBanner.set(bannerOf(r), [...(byBanner.get(bannerOf(r)) || []), r]);
+	const out = [];
+	for (const group of byBanner.values()) {
+		const actions = new Set(group.map((r) => r.action));
+		if (!(actions.has('accept') && actions.has('reject'))) {
+			out.push(...group);
+			continue;
+		}
+		const want = choice === 'accept' || choice === 'reject' ? choice : group.reduce((a, b) => ((b.created || 0) > (a.created || 0) ? b : a)).action;
+		out.push(...group.filter((r) => r.action === want));
+	}
+	return out;
+}
+
+/** Rules a newly taught or reclassified rule replaces: same banner and same action ('' only replaces ''). */
+export function replacedBy(rule, rules) {
+	return rules.filter((r) => r.id !== rule.id && bannerOf(r) === bannerOf(rule) && (r.action || '') === (rule.action || ''));
 }
 
 /** `host` is the rule's host or a subdomain of it. */

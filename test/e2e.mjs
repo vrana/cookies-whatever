@@ -306,20 +306,44 @@ await test('a disabled site clicks nothing', async () => {
 	assert.equal(await waitFor(() => choice(page.mainFrame()), 'clicks again once enabled'), 'reject');
 });
 
-await test('re-teaching a site replaces its rule', async () => {
+/** Load the widget, let its rule click, then show the banner again and teach the button `which`. */
+async function teachWidgetAgain(which) {
 	await page.goto(url('widget', 'widget.html'));
-	await waitFor(() => choice(page.mainFrame()), 'auto-click'); // existing rule clicks reject
+	await waitFor(() => choice(page.mainFrame()), 'auto-click');
 	await page.evaluate(() => {
 		delete document.body.dataset.choice;
 	});
-	// Show the banner again and teach "accept" instead.
 	await page.addScriptTag({ url: 'banner.js' });
 	await page.locator('#cookie-consent').waitFor();
 	await arm();
-	await page.locator('[data-choice=accept]').click();
-	await waitFor(async () => (await rules()).some((r) => r.host === 'widget.test' && r.text === 'Accept all'), 'new rule');
-	assert.equal((await rules()).filter((r) => r.host === 'widget.test').length, 1);
-	assert.equal((await rules()).find((r) => r.host === 'widget.test').action, 'accept');
+	await page.locator(`[data-choice=${which}]`).click();
+}
+
+async function widgetChoice(settings) {
+	await patchSettings(sw, settings);
+	await page.goto(url('widget', 'widget.html'));
+	return waitFor(() => choice(page.mainFrame()), 'auto-click');
+}
+
+await test('Accept and Reject of one banner are both kept; the preference picks', async () => {
+	const widgetRules = async () => (await rules()).filter((r) => r.host === 'widget.test');
+	await teachWidgetAgain('accept'); // the existing rule rejects
+	await waitFor(async () => (await widgetRules()).length === 2, 'Accept rule added next to Reject');
+	assert.deepEqual((await widgetRules()).map((r) => r.action).sort(), ['accept', 'reject']);
+	try {
+		assert.equal(await widgetChoice({ choice: 'reject' }), 'reject');
+		assert.equal(await widgetChoice({ choice: 'accept' }), 'accept');
+		assert.equal(await widgetChoice({ choice: 'any' }), 'accept', 'any: the one taught last');
+	} finally {
+		await patchSettings(sw, { choice: 'reject' });
+	}
+	// Teaching the same action again replaces only that rule.
+	const before = (await widgetRules()).find((r) => r.action === 'accept');
+	await teachWidgetAgain('accept');
+	await waitFor(async () => (await widgetRules()).some((r) => r.action === 'accept' && r.id !== before.id), 'Accept rule replaced');
+	assert.deepEqual((await widgetRules()).map((r) => r.action).sort(), ['accept', 'reject']);
+	// Leave only Accept for the sharing tests below.
+	await sw.evaluate((id) => chrome.storage.sync.remove('r:' + id), (await widgetRules()).find((r) => r.action === 'reject').id);
 });
 
 await test('autoconsent fallback initializes without errors', async () => {
@@ -375,11 +399,11 @@ if (php) {
 	let ownRule;
 	let other;
 
-	await test('taught rules are uploaded as votes; replaced rules are withdrawn', async () => {
+	await test('taught rules are uploaded as votes; replaced and deleted rules are withdrawn', async () => {
 		ownRule = await waitFor(async () => (await rules()).find((r) => r.host === 'widget.test' && r.shared), 'rule marked shared', 10000);
 		const shared = await sharedRules();
 		const widget = shared.filter((r) => r.host === 'widget.test');
-		assert.equal(widget.length, 1, 'the replaced "Reject all" rule was unvoted: ' + JSON.stringify(widget) + JSON.stringify(await sw.evaluate(async () => [await chrome.storage.local.get('pending'), await chrome.storage.sync.get()])));
+		assert.equal(widget.length, 1, 'the deleted "Reject all" rule was unvoted: ' + JSON.stringify(widget));
 		assert.equal(widget[0].text, 'Accept all');
 		assert.equal(widget[0].votes, 1);
 		assert.equal(widget[0].action, 'accept');

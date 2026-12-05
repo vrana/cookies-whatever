@@ -1,5 +1,5 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
-import { getRules, getSettings, hostMatches, newId, normHost, recordHit, saveRule, setSettings, deleteRules } from './rules.js';
+import { getRules, getSettings, hostMatches, newId, normHost, pickOwn, recordHit, replacedBy, saveRule, setSettings, deleteRules } from './rules.js';
 import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, syncShared } from './share.js';
 import { actionOfSteps, guessAction } from './action.js';
 
@@ -171,11 +171,8 @@ async function finishTeaching(tabId) {
 		created: Date.now(),
 	};
 	if (next.length) rule.next = next;
-	// Replace earlier rules for the same host + anchor (re-teaching a site overrides).
-	const old = (await getRules()).filter(
-		(r) => r.host === rule.host && (r.container || r.hosts?.[0] || '') === (rule.container || rule.hosts?.[0] || ''),
-	);
-	await deleteRules(old.map((r) => r.id));
+	// Re-teaching a banner replaces its earlier rule with the same action; Accept and Reject can both be kept.
+	await deleteRules(replacedBy(rule, await getRules()).map((r) => r.id));
 	await saveRule(rule);
 	// The icon shows Reject or Accept; without a guess, "OK" until the user answers in the bar.
 	if (rule.action) await markDone(tabId, rule.action);
@@ -260,8 +257,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /** Own rules plus qualifying shared rules for a frame on `host`. */
 async function rulesFor(host, settings) {
 	const own = await getRules();
-	const mine = own.filter((r) => hostMatches(r.host, host));
-	const generic = own.filter((r) => r.generic && !hostMatches(r.host, host));
+	const picked = pickOwn(own, settings.choice);
+	const mine = picked.filter((r) => hostMatches(r.host, host));
+	const generic = picked.filter((r) => r.generic && !hostMatches(r.host, host));
 	const shared = settings.useShared ? applicableShared((await getShared()).rules, host, own, settings.minVotes, settings.choice) : [];
 	return { mine, rules: [...mine, ...generic, ...shared], sharedForHost: shared.filter((r) => hostMatches(r.host, host)) };
 }
@@ -390,6 +388,7 @@ async function handle(msg, sender) {
 		case 'cc:setAction': {
 			const rule = (await getRules()).find((r) => r.id === msg.id);
 			if (!rule || !['accept', 'reject'].includes(msg.action)) return { ok: false };
+			await deleteRules(replacedBy({ ...rule, action: msg.action }, await getRules()).map((r) => r.id));
 			await saveRule({ ...rule, action: msg.action });
 			await markDone(tabId, msg.action);
 			return { ok: true };

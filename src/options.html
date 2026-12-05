@@ -47,12 +47,12 @@
 
 <h2>What to click</h2>
 <fieldset>
-	<label>On sites I haven't taught, click: <select id="choice">
+	<label>Prefer to click: <select id="choice">
 		<option value="reject">Reject</option>
 		<option value="accept">Accept</option>
 		<option value="any">Reject or Accept</option>
 	</select></label>
-	<p class="hint">Applies to rules shared by others and to the autoconsent fallback. Your own rules always click what you taught. With "Reject or Accept" a shared rule counts all its votes and the fallback still prefers rejecting.</p>
+	<p class="hint">Applies to rules shared by others, to the autoconsent fallback and to banners where you taught both Accept and Reject (with "Reject or Accept", the one you taught last). Where you taught only one, it is clicked whatever this says. With "Reject or Accept" a shared rule counts all its votes and the fallback still prefers rejecting.</p>
 </fieldset>
 
 <h2 id="sharing">Sharing</h2>

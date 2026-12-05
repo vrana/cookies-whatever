@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { actionOfSteps, classifyStep, guessAction } from '../src/action.js';
 import { applicableShared, ruleKey } from '../src/share.js';
+import { pickOwn, replacedBy } from '../src/rules.js';
 
 let failures = 0;
 const pending = [];
@@ -103,6 +104,21 @@ test('ruleKey: one-click rules keep their keys; steps match server/test.php', as
 		await ruleKey({ host: 'widget.test', container: '#cookie-consent', hosts: [], selector: 'div.actions > button:nth-of-type(3)', text: 'x' }),
 		'a5648ca56d370dc07ea22a61c79eb2a452200d6086c99f008f6d96453f7771de',
 	);
+});
+
+test('own rules: Accept and Reject of one banner are both kept, the preference picks', () => {
+	const own = (o) => ({ host: 'a.test', container: '#cmp', hosts: [], created: 1, ...o });
+	const rej = own({ id: 'r', action: 'reject', created: 1 });
+	const acc = own({ id: 'a', action: 'accept', created: 2 });
+	const other = own({ id: 'o', host: 'b.test', action: 'accept' });
+	const ids = (rules) => rules.map((r) => r.id).sort().join();
+	assert.equal(ids(pickOwn([rej, acc, other], 'reject')), 'o,r', 'one action only: clicked whatever the preference');
+	assert.equal(ids(pickOwn([rej, acc, other], 'accept')), 'a,o');
+	assert.equal(ids(pickOwn([rej, acc], 'any')), 'a', 'any: the one taught last');
+	assert.equal(ids(pickOwn([rej, own({ id: 'x', container: '#other', action: 'accept' })], 'accept')), 'r,x', 'another banner of the host');
+	assert.equal(ids(replacedBy(own({ id: 'n', action: 'accept' }), [rej, acc, other])), 'a', 'same banner and action');
+	assert.equal(ids(replacedBy(own({ id: 'n', action: '' }), [rej, acc, own({ id: 'u', action: '' })])), 'u', 'an unknown action replaces only an unknown one');
+	assert.equal(ids(replacedBy(own({ id: 'n', action: 'reject' }), [own({ id: 'u', action: '' })])), '', 'and is not replaced by a known one');
 });
 
 await Promise.all(pending);

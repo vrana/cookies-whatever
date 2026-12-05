@@ -37,7 +37,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 - `hosts` is the chain of open shadow DOM hosts the button sits inside.
 - `generic` is set when the anchor (the container, or failing that the first shadow host) matches the consent-word list `BANNER_WORDS`. A generic rule also runs on other hosts wherever its anchor is present.
 - `isStableToken` rejects generated ids and classes, such as `c2123`, `btn-x9f3k2` or `css-…`. Attribute selectors listed in `ATTRS` are preferred over classes.
-- Teaching the same host and anchor again replaces the earlier rule.
+- A banner (`bannerOf()`: host + anchor) has at most one own rule per action. Teaching it again replaces the rule with the same action, an unknown action (`''`) only another unknown one (`replacedBy()`); answering Accept/Reject in the bar does the same. `pickOwn()` in `rulesFor()` replays one of them where both actions exist: the `choice` setting's, or for `any` the newest.
 
 **Storage.**
 - Each rule is its own `chrome.storage.sync` key (`r:<id>`), to stay under sync's 8 KB per-item quota.
