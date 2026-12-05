@@ -37,7 +37,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 - `hosts` is the chain of open shadow DOM hosts the button sits inside.
 - `generic` is set when the anchor (the container, or failing that the first shadow host) matches the consent-word list `BANNER_WORDS`. A generic rule also runs on other hosts wherever its anchor is present.
 - `isStableToken` rejects generated ids and classes, such as `c2123`, `btn-x9f3k2` or `css-…`. Attribute selectors listed in `ATTRS` are preferred over classes.
-- A banner (`bannerOf()`: host + anchor) has at most one own rule per action. Teaching it again replaces the rule with the same action, an unknown action (`''`) only another unknown one (`replacedBy()`); answering Accept/Reject in the bar does the same. `pickOwn()` in `rulesFor()` replays one of them where both actions exist: the `choice` setting's, or for `any` the newest.
+- A banner (`bannerOf()`: host + anchor) has at most one own rule per action. Teaching it again replaces the rule with the same action, an unknown action (`''`) only another unknown one (`replacedBy()`); answering Accept/Reject in the bar does the same. `pickOwn()` in `rulesFor()` replays one of them where both actions exist: `preferredAction(choice)`.
 
 **Storage.**
 - Each rule is its own `chrome.storage.sync` key (`r:<id>`), to stay under sync's 8 KB per-item quota.
@@ -50,7 +50,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 
 **Autoconsent integration.**
 - The background decides `enabled` in `initResp`. Autoconsent is disabled in a frame when the frame's host already has a user rule, when teaching is armed, or when the site is on the disabled list. That is how user rules win.
-- The setting `choice` (`reject` | `accept` | `any`) picks `optIn` for accept, otherwise `optOut`. `optOut` uses `filterCompactRules`; `optIn` uses the full `rules.json`. The old `autoAction` setting is migrated in `getSettings()`.
+- The setting `choice` (`reject` | `accept` | `any` = Reject or Accept | `accept-any` = Accept or Reject) picks `optIn` when `preferredAction()` is accept, otherwise `optOut`. `eitherAction()` is true for the two "or" values. `optOut` uses `filterCompactRules`; `optIn` uses the full `rules.json`. The old `autoAction` setting is migrated in `getSettings()`.
 - Eval rules run as `evalSnippets[snippetId]` in the MAIN world through `chrome.scripting.executeScript`. `node_modules/@duckduckgo/autoconsent/dist/addon-mv3/` contains the upstream reference implementation of this protocol.
 
 **Shared rules** (`src/share.js`, `server/`).
@@ -63,8 +63,8 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
   - Ops are queued in `chrome.storage.local` under `pending`. A vote and an unvote for the same key that are both still queued cancel out. After a successful vote the rule gets `shared: true`; that write changes nothing in the key, so it does not trigger another vote.
 - **Downloading.** The whole list is fetched (an `alarms` sync every 6 h, plus "Sync now") into `chrome.storage.local` under `shared`.
 - **Merging.** `rulesFor()` in the background merges the user's own rules with `applicableShared()`:
-  - a shared rule for the frame's host applies when `effectiveVotes(rule, choice) ≥ minVotes` (for `reject`/`accept`: the votes for that action, only if it is the majority action; for `any`: all votes) and the user has no own rule for that host
-  - a shared generic rule applies when `genericVotes ≥ minVotes`, its action matches `choice` (unless `any`), and the user has no own rule with the same anchor.
+  - a shared rule for the frame's host applies when `effectiveVotes(rule, choice) ≥ minVotes` (for `reject`/`accept`: the votes for that action, only if it is the majority action; for `any`/`accept-any`: all votes) and the user has no own rule for that host. With an "or" choice, a host's rules of the preferred action push out those of the other one.
+  - a shared generic rule applies when `genericVotes ≥ minVotes`, its action matches `choice` (unless an "or" choice), and the user has no own rule with the same anchor.
   - Shared rules get the id `s:<key>`. A qualifying shared rule also disables autoconsent in that frame.
 - **Server side.** `rules.generic` means the anchor matches `BANNER_WORDS` (eligible); the PHP copy of that list must stay in sync with `src/selector.js`. Each vote stores its own `action` and `generic`. `exportRules()` exports the majority action (`''` on a tie) with `accept`/`reject` counts, and `generic` = eligible and at least half the voters want it. Blocked rules and votes from blocked users are excluded.
 - **Schema changes** go into `server/schema.sql` and also into a new numbered script in `server/migrations/` for the deployed database.

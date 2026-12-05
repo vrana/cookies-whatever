@@ -1,4 +1,4 @@
-import { deleteRules, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
+import { deleteRules, eitherAction, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
 import { DATA_COLLECTION, consentGranted, effectiveVotes, getShared, getUserId } from './share.js';
 
 const $ = (id) => document.getElementById(id);
@@ -204,7 +204,7 @@ async function renderShared() {
 	const [{ rules = [], fetched, error, tried }, settings] = await Promise.all([getShared(), getSettings()]);
 	const applies = (r) =>
 		effectiveVotes(r, settings.choice) >= settings.minVotes ||
-		(r.generic && (r.genericVotes || 0) >= settings.minVotes && (settings.choice === 'any' || r.action === settings.choice));
+		(r.generic && (r.genericVotes || 0) >= settings.minVotes && (eitherAction(settings.choice) || r.action === settings.choice));
 	let info = 'Shared rules are off.';
 	if (settings.useShared) {
 		info = fetched

@@ -51,8 +51,9 @@
 		<option value="reject">Reject</option>
 		<option value="accept">Accept</option>
 		<option value="any">Reject or Accept</option>
+		<option value="accept-any">Accept or Reject</option>
 	</select></label>
-	<p class="hint">Applies to rules shared by others, to the autoconsent fallback and to banners where you taught both Accept and Reject (with "Reject or Accept", the one you taught last). Where you taught only one, it is clicked whatever this says. With "Reject or Accept" a shared rule counts all its votes and the fallback still prefers rejecting.</p>
+	<p class="hint">Applies to rules shared by others, to the autoconsent fallback and to banners where you taught both Accept and Reject. Where you taught only one, it is clicked whatever this says. "Reject or Accept" rejects where it can and accepts otherwise, so the banner goes away either way; "Accept or Reject" is the other way round. With either of them a shared rule counts all its votes.</p>
 </fieldset>
 
 <h2 id="sharing">Sharing</h2>

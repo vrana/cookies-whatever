@@ -1,5 +1,5 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
-import { getRules, getSettings, hostMatches, newId, normHost, pickOwn, recordHit, replacedBy, saveRule, setSettings, deleteRules } from './rules.js';
+import { getRules, getSettings, hostMatches, newId, normHost, pickOwn, preferredAction, recordHit, replacedBy, saveRule, setSettings, deleteRules } from './rules.js';
 import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, syncShared } from './share.js';
 import { actionOfSteps, guessAction } from './action.js';
 
@@ -316,7 +316,7 @@ async function autoconsentInit(msg, sender) {
 	const hasRule = mine.length > 0 || sharedForHost.length > 0;
 	const enabled = settings.autoconsent && !armed && !hasRule && !isDisabled(settings, sender.tab.url);
 	// "Reject or Accept" opts out where the CMP rule can; its heuristics may fall back to accepting.
-	const autoAction = settings.choice === 'accept' ? 'optIn' : 'optOut';
+	const autoAction = preferredAction(settings.choice) === 'accept' ? 'optIn' : 'optOut';
 	let bundle = { autoconsent: [] };
 	if (enabled) {
 		const { compact, full } = await loadAutoconsentRules();
@@ -407,7 +407,7 @@ async function handle(msg, sender) {
 			return autoconsentEval(msg, sender);
 		case 'autoconsentDone':
 			// Autoconsent opts out unless the user prefers accepting (see autoconsentInit); a cosmetic rule only hid the banner.
-			return markDone(tabId, msg.isCosmetic ? '' : (await getSettings()).choice === 'accept' ? 'accept' : 'reject');
+			return markDone(tabId, msg.isCosmetic ? '' : preferredAction((await getSettings()).choice));
 		case 'autoconsentError':
 			console.warn('autoconsent error', msg.details);
 			return;

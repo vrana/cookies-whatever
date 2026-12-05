@@ -49,7 +49,10 @@ test('applicableShared filters by the preferred action and counts its votes', ()
 	];
 	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'reject').map((x) => x.action), ['reject']);
 	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'accept').map((x) => x.action), ['accept']);
-	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'any').map((x) => x.action), ['accept', 'reject'], 'most votes first');
+	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'any').map((x) => x.action), ['reject'], 'Reject or Accept: Reject where both apply');
+	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'accept-any').map((x) => x.action), ['accept'], 'Accept or Reject: Accept where both apply');
+	assert.deepEqual(applicableShared(shared, 'a.test', [], 4, 'any').map((x) => x.action), ['accept'], 'the other action when the preferred one is below the threshold');
+	assert.equal(applicableShared(shared, 'b.test', [], 3, 'accept-any').length, 1, 'accept-any counts all 3 and falls back to reject');
 	assert.equal(applicableShared(shared, 'b.test', [], 3, 'reject').length, 0, 'only 2 reject votes');
 	assert.equal(applicableShared(shared, 'b.test', [], 3, 'any').length, 1, 'any counts all 3');
 	assert.equal(applicableShared(shared, 'www.a.test', [{ host: 'a.test' }], 1, 'any').length, 0, 'own rule for the host wins');
@@ -114,7 +117,8 @@ test('own rules: Accept and Reject of one banner are both kept, the preference p
 	const ids = (rules) => rules.map((r) => r.id).sort().join();
 	assert.equal(ids(pickOwn([rej, acc, other], 'reject')), 'o,r', 'one action only: clicked whatever the preference');
 	assert.equal(ids(pickOwn([rej, acc, other], 'accept')), 'a,o');
-	assert.equal(ids(pickOwn([rej, acc], 'any')), 'a', 'any: the one taught last');
+	assert.equal(ids(pickOwn([rej, acc], 'any')), 'r', 'Reject or Accept: Reject');
+	assert.equal(ids(pickOwn([rej, acc], 'accept-any')), 'a', 'Accept or Reject: Accept');
 	assert.equal(ids(pickOwn([rej, own({ id: 'x', container: '#other', action: 'accept' })], 'accept')), 'r,x', 'another banner of the host');
 	assert.equal(ids(replacedBy(own({ id: 'n', action: 'accept' }), [rej, acc, other])), 'a', 'same banner and action');
 	assert.equal(ids(replacedBy(own({ id: 'n', action: '' }), [rej, acc, own({ id: 'u', action: '' })])), 'u', 'an unknown action replaces only an unknown one');

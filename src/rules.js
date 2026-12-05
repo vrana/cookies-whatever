@@ -2,7 +2,7 @@
 // usage stats in chrome.storage.local (sync has tight write quotas).
 
 export const DEFAULT_SETTINGS = {
-	choice: 'reject', // what to click where both are known, from shared rules and the autoconsent fallback: 'reject' | 'accept' | 'any'
+	choice: 'reject', // what to click: 'reject' | 'accept' | 'any' (Reject or Accept) | 'accept-any' (Accept or Reject)
 	autoconsent: true, // DuckDuckGo autoconsent fallback for sites without a rule
 	heuristics: false, // autoconsent heuristic detection of unknown banners
 	disabledSites: [], // top-level hosts where nothing runs
@@ -21,9 +21,19 @@ export function bannerOf(rule) {
 	return JSON.stringify([rule.host, rule.container || rule.hosts?.[0] || '']);
 }
 
+/** The action a `choice` setting prefers: 'accept' for Accept and Accept or Reject, otherwise 'reject'. */
+export function preferredAction(choice) {
+	return choice === 'accept' || choice === 'accept-any' ? 'accept' : 'reject';
+}
+
+/** Whether a `choice` setting takes the other action too when the preferred one isn't known. */
+export function eitherAction(choice) {
+	return choice === 'any' || choice === 'accept-any';
+}
+
 /**
- * Own rules to replay. Where both Accept and Reject were taught for one banner, the preference picks one;
- * with 'any', the one taught last. A banner with one action keeps clicking it whatever the preference.
+ * Own rules to replay. Where both Accept and Reject were taught for one banner, the preferred action is clicked.
+ * A banner with one action keeps clicking it whatever the preference.
  */
 export function pickOwn(rules, choice) {
 	const byBanner = new Map();
@@ -35,8 +45,7 @@ export function pickOwn(rules, choice) {
 			out.push(...group);
 			continue;
 		}
-		const want = choice === 'accept' || choice === 'reject' ? choice : group.reduce((a, b) => ((b.created || 0) > (a.created || 0) ? b : a)).action;
-		out.push(...group.filter((r) => r.action === want));
+		out.push(...group.filter((r) => r.action === preferredAction(choice)));
 	}
 	return out;
 }

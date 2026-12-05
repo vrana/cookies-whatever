@@ -39,7 +39,7 @@ A rule stores:
 
 After a page loads, rules are retried on DOM changes for up to 20 s after the `load` event. Each rule clicks at most once per frame per page load.
 
-You can teach both Accept and Reject for one banner: teach one, then click the icon on the site again and teach the other. Teaching the same action again replaces the earlier rule. Where both are known, *What to click* picks one (with *Reject or Accept*, the one taught last); a banner with only one taught action keeps clicking it whatever the preference.
+You can teach both Accept and Reject for one banner: teach one, then click the icon on the site again and teach the other. Teaching the same action again replaces the earlier rule. Where both are known, *Prefer to click* picks one (*Reject or Accept* picks Reject, *Accept or Reject* Accept); a banner with only one taught action keeps clicking it whatever the preference.
 
 Rules are stored in `chrome.storage.sync`, so they follow your Chrome profile. Hit counts are stored locally.
 
@@ -49,7 +49,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 
 - **Votes.** Every rule you teach is uploaded as your vote. A rule's vote count is the number of different users who taught the same button: same frame host, banner container and selector (and the same further steps). Deleting or re-teaching a rule withdraws your vote. For a generic rule, votes from all sites with the same banner and button add up.
 - **Accept or Reject.** Each vote also says whether the button rejects or accepts. A shared rule's action is the majority of its votes (none on a tie).
-- **What to click.** Options → *Prefer to click* Reject (default), Accept, or Reject or Accept. It also picks between your own Accept and Reject rules where you taught both. With Reject, only rules voted as reject are used and only reject votes count toward the threshold; Accept works the same way. Reject or Accept counts all votes. The preference also drives the autoconsent fallback (opt out or opt in).
+- **What to click.** Options → *Prefer to click* Reject (default), Accept, Reject or Accept, or Accept or Reject. It also picks between your own Accept and Reject rules where you taught both. With Reject, only rules voted as reject are used and only reject votes count toward the threshold; Accept works the same way. The two "or" options count all votes and use the first-named action where a site has rules for both, the other one otherwise, so the banner goes away either way. The preference also drives the autoconsent fallback: opt out, or opt in for Accept and Accept or Reject.
 - **Generic.** A shared rule is generic when its banner container looks consent-related **and** at least half of its voters kept *Generic* ticked.
 - **Applying.** Options → *Apply a shared rule once at least N different users taught it* (default 2). Your own rules always win over shared ones.
 - **Existing rules.** Rules taught before sharing existed, or before Accept/Reject, are classified from their text and uploaded at startup and on every sync. A rule whose action can't be guessed is uploaded once you choose Accept or Reject in the options page.

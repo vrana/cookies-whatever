@@ -333,7 +333,8 @@ await test('Accept and Reject of one banner are both kept; the preference picks'
 	try {
 		assert.equal(await widgetChoice({ choice: 'reject' }), 'reject');
 		assert.equal(await widgetChoice({ choice: 'accept' }), 'accept');
-		assert.equal(await widgetChoice({ choice: 'any' }), 'accept', 'any: the one taught last');
+		assert.equal(await widgetChoice({ choice: 'any' }), 'reject', 'Reject or Accept');
+		assert.equal(await widgetChoice({ choice: 'accept-any' }), 'accept', 'Accept or Reject');
 	} finally {
 		await patchSettings(sw, { choice: 'reject' });
 	}

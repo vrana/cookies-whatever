@@ -1,6 +1,6 @@
 // Shared rules: upload own rules as votes, download everyone's rules, merge them into replay.
 // Server: server/public/api.php. No per-site requests are ever made; the whole list is downloaded.
-import { getRules, getSettings, hostMatches, saveRule } from './rules.js';
+import { eitherAction, getRules, getSettings, hostMatches, preferredAction, saveRule } from './rules.js';
 
 /** A step as it enters the rule key: the same shape as the first step, plus a switch's target state. */
 function stepKey(s) {
@@ -251,16 +251,17 @@ function anchorOf(rule) {
 
 /**
  * Votes that count for the user's preference: with 'accept' / 'reject' only votes classifying the button that way,
- * and only when that is the majority; with 'any' all votes.
+ * and only when that is the majority; with either action ('any', 'accept-any') all votes.
  */
 export function effectiveVotes(rule, choice) {
-	if (choice === 'any') return rule.votes;
+	if (eitherAction(choice)) return rule.votes;
 	return rule.action === choice ? rule[choice] || 0 : 0;
 }
 
 /**
  * Shared rules to use in a frame on `host`, given the user's own rules, threshold and preferred action
- * ('reject' | 'accept' | 'any'), most votes first.
+ * ('reject' | 'accept' | 'any' | 'accept-any'): the preferred action first, then most votes first.
+ * With either action, a host's rules of the other action are only used when none of the preferred one applies.
  * Own rules win: shared host rules are skipped when the user has a rule for the host, shared generic rules when
  * the user has a rule with the same anchor.
  */
@@ -276,7 +277,7 @@ export function applicableShared(shared, host, ownRules, minVotes, choice) {
 		} else if (
 			r.generic &&
 			(r.genericVotes || 0) >= minVotes &&
-			(choice === 'any' || r.action === choice) &&
+			(eitherAction(choice) || r.action === choice) &&
 			!ownAnchors.has(anchorOf(r))
 		) {
 			const sig = JSON.stringify([r.container, r.hosts, r.selector]);
@@ -285,5 +286,9 @@ export function applicableShared(shared, host, ownRules, minVotes, choice) {
 			out.push({ ...r, id: 's:' + r.key, rank: r.genericVotes });
 		}
 	}
-	return out.sort((a, b) => b.rank - a.rank);
+	const want = preferredAction(choice);
+	const preferredForHost = out.some((r) => hostMatches(r.host, host) && r.action === want);
+	return out
+		.filter((r) => !preferredForHost || !hostMatches(r.host, host) || r.action === want)
+		.sort((a, b) => (b.action === want) - (a.action === want) || b.rank - a.rank);
 }
