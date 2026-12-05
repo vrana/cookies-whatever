@@ -108,15 +108,21 @@ function looksLikeBanner(el) {
 	return pos === 'fixed' || pos === 'sticky';
 }
 
-/** Outermost banner-like ancestor of `el` (within el's own tree) that has a usable fingerprint. */
+/**
+ * Outermost banner-like ancestor of `el` (within el's own tree) that has a usable fingerprint.
+ * One whose fingerprint has a consent word wins over an outer one without it, so the rule can be generic.
+ */
 export function findBannerContainer(el) {
 	let best = null;
+	let named = null;
 	for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
 		if (!looksLikeBanner(node)) continue;
 		const fp = fingerprint(node);
-		if (fp) best = { el: node, selector: fp };
+		if (!fp) continue;
+		best = { el: node, selector: fp };
+		if (isBannerish(fp)) named = best;
 	}
-	return best;
+	return named || best;
 }
 
 /** Resolve the element the user actually meant to click from a click event path. */

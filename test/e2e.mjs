@@ -182,6 +182,18 @@ await test('teach a non-generic banner; it does not leak to other sites', async 
 	assert.equal(await choice(page.mainFrame()), null, 'must not click on plain2.test');
 });
 
+await test('a consent-named inner box is the anchor, not an anonymous outer wrapper', async () => {
+	await page.goto(url('nested', 'nested.html'));
+	await arm();
+	await page.click('#paySubs_consentButton');
+	const rule = await waitFor(async () => (await rules()).find((r) => r.host === 'nested.test'), 'nested rule');
+	assert.equal(rule.container, '#paySubs_cmp');
+	assert.equal(rule.generic, true);
+	await page.goto(url('nested2', 'nested.html'));
+	await waitFor(() => choice(page.mainFrame()), 'auto-click on nested2.test');
+	assert.equal(await choice(page.mainFrame()), 'consent');
+});
+
 await test('an unguessable button asks Accept or Reject', async () => {
 	await page.goto(url('ask', 'ask.html'));
 	await arm();

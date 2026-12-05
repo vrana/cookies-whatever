@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Consent wall in an anonymous wrapper</title>
+<body>
+<p>The fixed outer wrapper has no consent word; the inner box has one.</p>
+<div id="paySubs_modalWrapper" style="position:fixed;inset:0;background:rgba(0,0,0,.5)">
+	<div id="paySubs_modal" style="position:relative;background:#fff;margin:40px;padding:20px">
+		<div id="paySubs_cmp">
+			<button id="paySubs_consentButton" onclick="document.body.dataset.choice='consent';document.getElementById('paySubs_modalWrapper').remove()">Souhlasím a pokračovat</button>
+		</div>
+	</div>
+</div>
+</body>
