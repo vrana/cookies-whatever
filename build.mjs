@@ -71,13 +71,36 @@ function cookieColor(u, v) {
 	return d > 0.42 ? [160, 98, 40, 255] : [214, 150, 80, 255];
 }
 
-function cookiePng(size) {
+/** Distance from point p to the segment a–b. */
+function segDist([px, py], [ax, ay], [bx, by]) {
+	const dx = bx - ax;
+	const dy = by - ay;
+	const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+	return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+
+// Toolbar icon after a click on the page: a red ✗ (reject) or green ✓ (accept) disc over the cookie.
+const MARK = { cx: 0.7, cy: 0.7, r: 0.3, gap: 0.06, width: 0.065 };
+const MARKS = {
+	reject: { color: [220, 38, 38, 255], strokes: [[[0.6, 0.6], [0.8, 0.8]], [[0.8, 0.6], [0.6, 0.8]]] },
+	accept: { color: [22, 163, 74, 255], strokes: [[[0.57, 0.71], [0.66, 0.8]], [[0.66, 0.8], [0.83, 0.6]]] },
+};
+function markedColor(variant) {
+	return (u, v) => {
+		const d = Math.hypot(u - MARK.cx, v - MARK.cy);
+		if (d < MARK.r) return variant.strokes.some(([a, b]) => segDist([u, v], a, b) < MARK.width) ? [255, 255, 255, 255] : variant.color;
+		if (d < MARK.r + MARK.gap) return null; // transparent ring separating the disc from the cookie
+		return cookieColor(u, v);
+	};
+}
+
+function cookiePng(size, color = cookieColor) {
 	const S = 4;
 	return png(size, (x, y) => {
 		const acc = [0, 0, 0, 0];
 		for (let sy = 0; sy < S; sy++)
 			for (let sx = 0; sx < S; sx++) {
-				const c = cookieColor((x + (sx + 0.5) / S) / size, (y + (sy + 0.5) / S) / size);
+				const c = color((x + (sx + 0.5) / S) / size, (y + (sy + 0.5) / S) / size);
 				if (c) for (let i = 0; i < 4; i++) acc[i] += c[i];
 			}
 		const a = acc[3] / (S * S);
@@ -86,10 +109,13 @@ function cookiePng(size) {
 }
 
 for (const size of [16, 32, 48, 128]) writeFileSync(`${out}/icons/${size}.png`, cookiePng(size));
+for (const [name, variant] of Object.entries(MARKS)) {
+	for (const size of [16, 32]) writeFileSync(`${out}/icons/${name}-${size}.png`, cookiePng(size, markedColor(variant)));
+}
 
 // favicon.ico for cookies.vrana.cz: PNG images inside an ICO container. Committed, because the server has no build step.
 function ico(sizes) {
-	const images = sizes.map(cookiePng);
+	const images = sizes.map((size) => cookiePng(size));
 	const header = Buffer.alloc(6 + 16 * sizes.length);
 	header.writeUInt16LE(1, 2); // type: icon
 	header.writeUInt16LE(sizes.length, 4);

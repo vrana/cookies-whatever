@@ -28,13 +28,28 @@ async function flashBadge(tabId, kind) {
 	setTimeout(() => refreshBadge(tabId), 2500);
 }
 
+const ICONS = { 16: 'icons/16.png', 32: 'icons/32.png' };
+const ACTION_ICONS = Object.fromEntries(['accept', 'reject'].map((a) => [a, { 16: `icons/${a}-16.png`, 32: `icons/${a}-32.png` }]));
+
+/** The toolbar icon says what was clicked on this page: a red ✗ for Reject, a green ✓ for Accept. */
+async function setIcon(tabId, action) {
+	await chrome.action.setIcon({ tabId, path: ACTION_ICONS[action] || ICONS }).catch(() => {}); // tab closed
+}
+
 async function refreshBadge(tabId) {
-	if (await isArmed(tabId)) return setBadge(tabId, 'pick');
+	const done = (await chrome.storage.session.get('done:' + tabId))['done:' + tabId];
+	if (await isArmed(tabId)) {
+		await setIcon(tabId, null);
+		return setBadge(tabId, 'pick');
+	}
 	const tab = await chrome.tabs.get(tabId).catch(() => null);
 	if (!tab) return;
 	const settings = await getSettings();
-	const done = (await chrome.storage.session.get('done:' + tabId))['done:' + tabId];
-	setBadge(tabId, isDisabled(settings, tab.url) ? 'off' : done ? 'done' : '');
+	const disabled = isDisabled(settings, tab.url);
+	const action = !disabled && ACTION_ICONS[done?.action] ? done.action : null;
+	await setIcon(tabId, action);
+	// The icon shows a known action; the ✓ badge covers clicks whose action is unknown.
+	setBadge(tabId, disabled ? 'off' : action ? '' : done ? 'done' : '');
 }
 
 // ---------- state ----------
@@ -250,9 +265,10 @@ async function autoconsentEval(msg, sender) {
 	sendToFrame(tabId, frameId, { id: msg.id, type: 'evalResp', result });
 }
 
-async function markDone(tabId, what) {
-	await chrome.storage.session.set({ ['done:' + tabId]: what });
-	refreshBadge(tabId);
+/** Something was clicked on this page; action is 'accept', 'reject' or '' (unknown). Cleared on navigation. */
+async function markDone(tabId, action) {
+	await chrome.storage.session.set({ ['done:' + tabId]: { action: action || '' } });
+	await refreshBadge(tabId);
 }
 
 // ---------- messages ----------
@@ -296,7 +312,9 @@ async function handle(msg, sender) {
 			await saveRule(rule);
 			await chrome.storage.session.remove('armed:' + tabId);
 			await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
-			await flashBadge(tabId, 'saved');
+			// The icon shows Reject or Accept; without a guess, "OK" until the user answers in the bar.
+			if (rule.action) await markDone(tabId, rule.action);
+			else await flashBadge(tabId, 'saved');
 			// Ask Accept or Reject only when it could not be guessed (needed for sharing); the bar lives in the top frame.
 			if (!rule.action) sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: rule.action, text: rule.text || rule.selector || '' });
 			return { ok: true, rule };
@@ -305,6 +323,7 @@ async function handle(msg, sender) {
 			const rule = (await getRules()).find((r) => r.id === msg.id);
 			if (!rule || !['accept', 'reject'].includes(msg.action)) return { ok: false };
 			await saveRule({ ...rule, action: msg.action });
+			await markDone(tabId, msg.action);
 			return { ok: true };
 		}
 		case 'cc:cancel':
@@ -312,7 +331,7 @@ async function handle(msg, sender) {
 			return { ok: true };
 		case 'cc:hit':
 			await recordHit(msg.id);
-			await markDone(tabId, 'rule');
+			await markDone(tabId, msg.action);
 			return { ok: true };
 		// --- autoconsent ---
 		case 'init':
@@ -320,7 +339,8 @@ async function handle(msg, sender) {
 		case 'eval':
 			return autoconsentEval(msg, sender);
 		case 'autoconsentDone':
-			return markDone(tabId, msg.cmp);
+			// Autoconsent opts out unless the user prefers accepting (see autoconsentInit); a cosmetic rule only hid the banner.
+			return markDone(tabId, msg.isCosmetic ? '' : (await getSettings()).choice === 'accept' ? 'accept' : 'reject');
 		case 'autoconsentError':
 			console.warn('autoconsent error', msg.details);
 			return;

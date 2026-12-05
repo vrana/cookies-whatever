@@ -43,6 +43,8 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 - Settings are stored under the key `settings`.
 - Hit counts and last-used times go to `chrome.storage.local` under `stats`, because sync's write quotas are too small to update on every page load.
 
+**Toolbar icon.** `done:<tabId>` in `chrome.storage.session` holds `{action}` of the last click on the page (teaching, `cc:hit` with the rule's action, `autoconsentDone`), cleared on navigation. `refreshBadge()` then sets the per-tab icon `icons/{accept,reject}-{16,32}.png` (drawn in `build.mjs`), or the `✓` badge when the action is unknown.
+
 **Replay.** Content asks for `cc:state`. The background returns the frame's own rules plus all generic rules. Content then retries on a throttled `MutationObserver` and a 500 ms poll until 20 s after `load`. Each rule clicks at most once per frame per page load.
 
 **Autoconsent integration.**

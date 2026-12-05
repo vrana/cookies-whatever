@@ -70,7 +70,7 @@ The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Sit
 
 ## UI
 
-- **Toolbar icon**: start or cancel teaching. **Esc** also cancels. The badge shows `PICK` while teaching, `OK` when a rule is saved, `✓` when something was handled on this page, `off` when the site is disabled, and `×` when the page can't be scripted.
+- **Toolbar icon**: start or cancel teaching. **Esc** also cancels. After something is clicked on the page, by teaching, a rule or the fallback, the icon shows what: a red ✗ for Reject or a green ✓ for Accept. The badge shows `PICK` while teaching, `OK` when a rule is saved whose action isn't known yet, `✓` when something was handled with an unknown action, `off` when the site is disabled, and `×` when the page can't be scripted.
 - **Right-click the icon**: forget the rules learned on this site, disable or enable the extension on this site, or open Options.
 - **Options page**: view, edit and delete rules (including Accept/Reject), export and import JSON, what to click on untaught sites, sharing, the shared rules list, autoconsent settings (on/off, heuristics) and the list of disabled sites.
 

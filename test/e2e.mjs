@@ -101,6 +101,8 @@ sw.on?.('console', (m) => swLogs.push(m.text()));
 const rules = () => sw.evaluate(async () => Object.entries(await chrome.storage.sync.get(null)).filter(([k]) => k.startsWith('r:')).map(([, v]) => v));
 const arm = () => sw.evaluate(() => globalThis.ccArm());
 const badge = (tabId) => sw.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId);
+// What the toolbar icon shows for a tab (chrome.action has no getIcon): { action: 'reject' | 'accept' | '' }.
+const done = (tabId) => sw.evaluate(async (tabId) => (await chrome.storage.session.get('done:' + tabId))['done:' + tabId] || null, tabId);
 async function waitFor(fn, what, timeout = 5000) {
 	const end = Date.now() + timeout;
 	for (;;) {
@@ -136,6 +138,8 @@ await test('teach a button inside a cross-origin iframe', async () => {
 	assert.doesNotMatch(rule.selector, /x9f3k2|q2w7e5/, 'generated classes must not be used');
 	await page.waitForTimeout(300);
 	assert.equal(await page.locator('text=Accept or Reject?').count(), 0, 'no question when the action was guessed');
+	assert.deepEqual(await done(tabId), { action: 'reject' }, 'the icon shows Reject');
+	assert.equal(await badge(tabId), '', 'the icon replaces the badge');
 	// The click itself went through to the page.
 	assert.equal(await choice(page.frame({ url: /widget\.html/ })), 'reject');
 	assert.equal(await page.locator('text=Click the cookie-banner button').count(), 0, 'hint removed');
@@ -147,6 +151,8 @@ await test('replay on reload (iframe)', async () => {
 	const frame = await waitFor(() => page.frame({ url: /widget\.html/ }), 'iframe');
 	await waitFor(() => choice(frame), 'auto-click in iframe');
 	assert.equal(await choice(frame), 'reject');
+	const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
+	assert.deepEqual(await waitFor(() => done(tabId), 'icon state after replay'), { action: 'reject' });
 });
 
 await test('same widget embedded in another page also works (rule keyed by frame host)', async () => {
@@ -182,8 +188,11 @@ await test('an unguessable button asks Accept or Reject', async () => {
 	await page.click('button.go');
 	await page.locator('text=Accept or Reject?').waitFor(); // shadow DOM bar in the top frame
 	assert.equal((await rules()).find((r) => r.host === 'ask.test').action, '');
-	await page.locator('button[data-a=reject]').click();
-	await waitFor(async () => (await rules()).find((r) => r.host === 'ask.test').action === 'reject', 'action set to reject');
+	const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
+	assert.equal(await badge(tabId), 'OK', 'no icon until answered');
+	await page.locator('button[data-a=accept]').click();
+	await waitFor(async () => (await rules()).find((r) => r.host === 'ask.test').action === 'accept', 'action set to accept');
+	assert.deepEqual(await done(tabId), { action: 'accept' }, 'the icon shows Accept after answering');
 });
 
 await test('shadow DOM banner', async () => {

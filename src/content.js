@@ -198,7 +198,7 @@ function main() {
 				if (!el || !isVisible(el)) continue;
 				this.done.add(rule.id);
 				el.click();
-				send({ type: 'cc:hit', id: rule.id });
+				send({ type: 'cc:hit', id: rule.id, action: rule.action });
 			}
 			if (this.done.size === this.rules.length) this.stop();
 			else setTimeout(() => this.schedule(), 500); // also catch banners that appear without DOM mutations (e.g. CSS transitions)
