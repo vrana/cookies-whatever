@@ -104,7 +104,7 @@ if ($user !== '') {
 if ($onlyBlocked) {
 	$where[] = 'r.blocked = 1';
 }
-$rules = q('SELECT r.id, r.host, r.container, r.hosts, r.selector, r.generic, r.blocked, r.created,
+$rules = q('SELECT r.id, r.host, r.container, r.hosts, r.selector, r.next, r.generic, r.blocked, r.created,
 		COALESCE(SUM(uu.blocked = 0), 0) AS votes, COUNT(v.user_id) AS all_votes,
 		COALESCE(SUM(uu.blocked = 0 AND v.action = \'accept\'), 0) AS accept, COALESCE(SUM(uu.blocked = 0 AND v.action = \'reject\'), 0) AS reject,
 		COALESCE(SUM(uu.blocked = 0 AND v.generic = 1), 0) AS generic_votes,
@@ -152,6 +152,7 @@ if ($user !== '') {
 	<tbody>
 	<?php foreach ($rules as $r) {
 		$shadow = json_decode($r['hosts'], true) ?: [];
+		$next = $r['next'] !== null ? json_decode($r['next'], true) : [];
 		$voters = [];
 		foreach (array_filter(explode(',', (string) $r['voters'])) as $pair) {
 			[$id, $blocked] = explode(':', $pair);
@@ -163,8 +164,8 @@ if ($user !== '') {
 			<td><a href="?host=<?= h(urlencode($r['host'])) ?>" title="Show only this host"><?= h($r['host']) ?></a>
 				<a href="https://<?= h($r['host']) ?>/" target="_blank" rel="noopener noreferrer" class="visit" title="Visit the site">↗</a></td>
 			<td><code><?= h($r['container']) ?></code><?= $shadow ? '<br>shadow: <code>' . h(implode(' » ', $shadow)) . '</code>' : '' ?></td>
-			<td><code><?= h($r['selector']) ?></code></td>
-			<td><?= h($r['text']) ?></td>
+			<td><code><?= h($r['selector']) ?></code><?php foreach ($next as $step) { ?><br>then <code><?= h((($step['container'] ?? null) !== null && $step['container'] !== $r['container'] ? $step['container'] . ' ' : '') . ($step['selector'] ?? '')) ?></code><?php } ?></td>
+			<td><?= h($r['text']) ?><?php foreach ($next as $step) { ?><br>→ <?= h($step['text'] . (($step['checked'] ?? null) === true ? ' (on)' : (($step['checked'] ?? null) === false ? ' (off)' : ''))) ?><?php } ?></td>
 			<td><?= (int) $r['accept'] ? 'accept ' . (int) $r['accept'] : '' ?><?= (int) $r['accept'] && (int) $r['reject'] ? ', ' : '' ?><?= (int) $r['reject'] ? 'reject ' . (int) $r['reject'] : '' ?></td>
 			<td><?= $r['generic'] ? (int) $r['generic_votes'] . ' of ' . (int) $r['votes'] : 'n/a' ?></td>
 			<td><?= (int) $r['votes'] ?><?= $r['all_votes'] != $r['votes'] ? ' <small>(' . (int) $r['all_votes'] . ' incl. blocked)</small>' : '' ?></td>

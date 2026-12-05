@@ -7,6 +7,7 @@ const BANNER_WORDS = '~cookie|consent|gdpr|cmp|privacy|onetrust|didomi|cookiebot
 const LIMIT_WRITES_PER_IP = 500; // vote + unvote requests per IP hash per day
 const LIMIT_NEW_USERS_PER_IP = 10; // new random IDs per IP hash per day
 const LIMIT_VOTES_PER_USER = 200; // votes per user per day
+const MAX_NEXT_STEPS = 5; // clicks after the first one in a multi-step rule
 
 final class ApiError extends Exception {
 }
@@ -68,8 +69,28 @@ function optString(mixed $value, int $max, string $field): ?string {
 	return $value;
 }
 
+/** The element part of a step: container, shadow hosts, selector and text. */
+function normalizeStep(array $step): array {
+	$container = optString($step['container'] ?? null, 500, 'container');
+	$hosts = $step['hosts'] ?? [];
+	if (!is_array($hosts) || !array_is_list($hosts) || count($hosts) > 5) {
+		throw new ApiError('Invalid hosts');
+	}
+	foreach ($hosts as $h) {
+		if (!is_string($h) || $h === '' || mb_strlen($h) > 500) {
+			throw new ApiError('Invalid hosts');
+		}
+	}
+	$selector = optString($step['selector'] ?? null, 1000, 'selector');
+	$text = optString($step['text'] ?? null, 80, 'text') ?? '';
+	if ($selector === null && $text === '') {
+		throw new ApiError('Rule needs a selector or a text');
+	}
+	return ['container' => $container, 'hosts' => $hosts, 'selector' => $selector, 'text' => $text];
+}
+
 /**
- * Validate a rule from the client. Returns [host, container, hosts, selector, text, generic].
+ * Validate a rule from the client: its first step, its further steps (`next`), action and generic flags.
  * `generic` is dropped unless the anchor looks like a consent banner and there is a selector:
  * a generic rule applies on every site, so it must not target arbitrary elements.
  */
@@ -81,21 +102,21 @@ function normalizeRule(mixed $rule): array {
 	if (!preg_match('~^(?=.{1,253}$)[a-z0-9_-]+(\.[a-z0-9_-]+)*$~', $host)) {
 		throw new ApiError('Invalid host');
 	}
-	$container = optString($rule['container'] ?? null, 500, 'container');
-	$hosts = $rule['hosts'] ?? [];
-	if (!is_array($hosts) || !array_is_list($hosts) || count($hosts) > 5) {
-		throw new ApiError('Invalid hosts');
+	['container' => $container, 'hosts' => $hosts, 'selector' => $selector, 'text' => $text] = normalizeStep($rule);
+	$next = $rule['next'] ?? [];
+	if (!is_array($next) || !array_is_list($next) || count($next) > MAX_NEXT_STEPS) {
+		throw new ApiError('Invalid next');
 	}
-	foreach ($hosts as $h) {
-		if (!is_string($h) || $h === '' || mb_strlen($h) > 500) {
-			throw new ApiError('Invalid hosts');
+	$next = array_map(function ($step) {
+		if (!is_array($step)) {
+			throw new ApiError('Invalid next');
 		}
-	}
-	$selector = optString($rule['selector'] ?? null, 1000, 'selector');
-	$text = optString($rule['text'] ?? null, 80, 'text') ?? '';
-	if ($selector === null && $text === '') {
-		throw new ApiError('Rule needs a selector or a text');
-	}
+		$checked = $step['checked'] ?? null;
+		if ($checked !== null && !is_bool($checked)) {
+			throw new ApiError('Invalid checked');
+		}
+		return normalizeStep($step) + ['checked' => $checked];
+	}, $next);
 	$action = $rule['action'] ?? '';
 	if (!in_array($action, ['', 'accept', 'reject'], true)) {
 		throw new ApiError('Invalid action');
@@ -108,16 +129,28 @@ function normalizeRule(mixed $rule): array {
 		'hosts' => $hosts,
 		'selector' => $selector,
 		'text' => $text,
+		'next' => $next, // further steps after the first click, [] for a one-click rule
 		'eligible' => $eligible, // may be used generically at all
 		'generic' => $eligible && !empty($rule['generic']), // this user's choice
 		'action' => $action,
 	];
 }
 
-/** Identity of a rule. Must match ruleKey() in src/share.js (JSON.stringify of the same array). */
-function ruleKey(string $host, ?string $container, array $hosts, ?string $selector, string $text): string {
-	$json = json_encode([$host, $container ?? '', $hosts, $selector ?? '', $selector !== null ? '' : $text], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
-	return hash('sha256', $json);
+/**
+ * Identity of a rule. Must match ruleKey() in src/share.js (JSON.stringify of the same array).
+ * Further steps ($next, normalized) are appended only when present, so one-click rules keep their keys.
+ */
+function ruleKey(string $host, ?string $container, array $hosts, ?string $selector, string $text, array $next = []): string {
+	$parts = [$host, $container ?? '', $hosts, $selector ?? '', $selector !== null ? '' : $text];
+	if ($next) {
+		$parts[] = array_map(fn($s) => [$s['container'] ?? '', $s['hosts'], $s['selector'] ?? '', $s['selector'] !== null ? '' : $s['text'], $s['checked']], $next);
+	}
+	return hash('sha256', json_encode($parts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR));
+}
+
+/** JSON of a rule's further steps for the rules.next column, or null for a one-click rule. */
+function nextJson(array $next): ?string {
+	return $next ? json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null;
 }
 
 /** Increment a per-IP daily counter; throws when over the limit. */
@@ -141,10 +174,10 @@ function vote(string $user, mixed $rule, string $ipHash): string {
 	if ($today >= LIMIT_VOTES_PER_USER) {
 		throw new ApiError('Too many votes today', 429);
 	}
-	$key = ruleKey($r['host'], $r['container'], $r['hosts'], $r['selector'], $r['text']);
+	$key = ruleKey($r['host'], $r['container'], $r['hosts'], $r['selector'], $r['text'], $r['next']);
 	// rules.generic is eligibility, which depends only on the key's parts; whether a rule is used generically is voted.
-	q('INSERT IGNORE INTO rules (rule_key, host, container, hosts, selector, generic, created) VALUES (?, ?, ?, ?, ?, ?, CURDATE())',
-		[$key, $r['host'], $r['container'], json_encode($r['hosts'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $r['selector'], (int) $r['eligible']]);
+	q('INSERT IGNORE INTO rules (rule_key, host, container, hosts, selector, next, generic, created) VALUES (?, ?, ?, ?, ?, ?, ?, CURDATE())',
+		[$key, $r['host'], $r['container'], json_encode($r['hosts'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $r['selector'], nextJson($r['next']), (int) $r['eligible']]);
 	$ruleId = (int) q('SELECT id FROM rules WHERE rule_key = ?', [$key])->fetchColumn();
 	q('INSERT INTO votes (rule_id, user_id, text, action, generic, created) VALUES (?, ?, ?, ?, ?, CURDATE())
 		ON DUPLICATE KEY UPDATE text = VALUES(text), action = VALUES(action), generic = VALUES(generic)',
@@ -169,7 +202,7 @@ function unvote(string $user, mixed $key, string $ipHash): void {
  *   anchor and selector on any host.
  */
 function exportRules(): array {
-	$rows = q('SELECT r.id, r.rule_key, r.host, r.container, r.hosts, r.selector, r.generic AS eligible, COUNT(*) AS votes,
+	$rows = q('SELECT r.id, r.rule_key, r.host, r.container, r.hosts, r.selector, r.next, r.generic AS eligible, COUNT(*) AS votes,
 			SUM(v.action = \'accept\') AS accept, SUM(v.action = \'reject\') AS reject, SUM(v.generic) AS generic_votes
 		FROM rules r
 		JOIN votes v ON v.rule_id = r.id
@@ -182,13 +215,14 @@ function exportRules(): array {
 		$texts[$row['rule_id']] ??= $row['text'];
 	}
 	$genericVotes = [];
-	foreach (q('SELECT r.container, r.hosts, r.selector, COUNT(DISTINCT v.user_id) AS n
+	// A generic rule's votes add up across hosts with the same banner and the same clicks.
+	foreach (q('SELECT r.container, r.hosts, r.selector, r.next, COUNT(DISTINCT v.user_id) AS n
 		FROM rules r
 		JOIN votes v ON v.rule_id = r.id AND v.generic = 1
 		JOIN users u ON u.id = v.user_id AND u.blocked = 0
 		WHERE r.blocked = 0 AND r.generic = 1
-		GROUP BY r.container, r.hosts, r.selector') as $row) {
-		$genericVotes[json_encode([$row['container'], $row['hosts'], $row['selector']])] = (int) $row['n'];
+		GROUP BY r.container, r.hosts, r.selector, r.next') as $row) {
+		$genericVotes[json_encode([$row['container'], $row['hosts'], $row['selector'], $row['next']])] = (int) $row['n'];
 	}
 	$out = [];
 	foreach ($rows as $row) {
@@ -206,8 +240,11 @@ function exportRules(): array {
 			'accept' => $accept,
 			'reject' => $reject,
 		];
+		if ($row['next'] !== null) {
+			$rule['next'] = json_decode($row['next'], true);
+		}
 		if ($rule['generic']) {
-			$rule['genericVotes'] = $genericVotes[json_encode([$row['container'], $row['hosts'], $row['selector']])] ?? 0;
+			$rule['genericVotes'] = $genericVotes[json_encode([$row['container'], $row['hosts'], $row['selector'], $row['next']])] ?? 0;
 		}
 		$out[] = $rule;
 	}

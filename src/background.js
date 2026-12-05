@@ -1,7 +1,7 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
 import { getRules, getSettings, hostMatches, newId, normHost, recordHit, saveRule, setSettings, deleteRules } from './rules.js';
 import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, syncShared } from './share.js';
-import { guessAction } from './action.js';
+import { actionOfSteps, guessAction } from './action.js';
 
 // ---------- badge ----------
 
@@ -38,18 +38,20 @@ async function setIcon(tabId, action) {
 
 async function refreshBadge(tabId) {
 	const done = (await chrome.storage.session.get('done:' + tabId))['done:' + tabId];
+	const tab = await chrome.tabs.get(tabId).catch(() => null);
+	if (!tab) return;
+	const settings = await getSettings();
+	// Checked last, right before writing: teaching may have started while this was reading (e.g. just after a navigation).
 	if (await isArmed(tabId)) {
 		await setIcon(tabId, null);
 		return setBadge(tabId, 'pick');
 	}
-	const tab = await chrome.tabs.get(tabId).catch(() => null);
-	if (!tab) return;
-	const settings = await getSettings();
 	const disabled = isDisabled(settings, tab.url);
 	const action = !disabled && ACTION_ICONS[done?.action] ? done.action : null;
 	await setIcon(tabId, action);
+	if (await isArmed(tabId)) return setBadge(tabId, 'pick'); // armed while the icon was being set
 	// The icon shows a known action; the ✓ badge covers clicks whose action is unknown.
-	setBadge(tabId, disabled ? 'off' : action ? '' : done ? 'done' : '');
+	return setBadge(tabId, disabled ? 'off' : action ? '' : done ? 'done' : '');
 }
 
 // ---------- state ----------
@@ -82,14 +84,15 @@ function sendToFrame(tabId, frameId, msg) {
 }
 
 async function arm(tabId) {
+	await chrome.storage.session.remove('rec:' + tabId);
 	await chrome.storage.session.set({ ['armed:' + tabId]: true });
 	try {
-		await broadcast(tabId, { type: 'cc:arm' });
+		await broadcast(tabId, { type: 'cc:arm', steps: 0 });
 	} catch {
 		// No content script yet (tab opened before install/update): inject it and retry.
 		try {
 			await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] });
-			await broadcast(tabId, { type: 'cc:arm' });
+			await broadcast(tabId, { type: 'cc:arm', steps: 0 });
 		} catch {
 			await chrome.storage.session.remove('armed:' + tabId);
 			return flashBadge(tabId, 'fail'); // chrome://, Web Store, ...
@@ -99,9 +102,93 @@ async function arm(tabId) {
 }
 
 async function disarm(tabId) {
-	await chrome.storage.session.remove('armed:' + tabId);
+	await chrome.storage.session.remove(['armed:' + tabId, 'rec:' + tabId]);
 	await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
 	await refreshBadge(tabId);
+}
+
+// ---------- recording the steps of a rule ----------
+// Each click while teaching arrives as a cc:step from the frame where it happened. They are collected per tab in
+// `rec:<tabId>` ({ host, topHost, steps, kinds }) and saved as one rule when teaching ends.
+
+const MAX_STEPS = 6; // the first click and up to five more; the server accepts the same
+const STEP_FIELDS = ['container', 'hosts', 'selector', 'text'];
+
+async function getRec(tabId) {
+	return (await chrome.storage.session.get('rec:' + tabId))['rec:' + tabId] || null;
+}
+
+// Steps of one tab arrive quickly one after another; handle them one at a time.
+let teachingQueue = Promise.resolve();
+function serially(fn) {
+	const p = teachingQueue.then(fn);
+	teachingQueue = p.catch(() => {});
+	return p;
+}
+
+async function recordStep(tabId, msg, sender) {
+	if (!(await isArmed(tabId))) return { ok: false };
+	const host = normHost(msg.host);
+	const rec = (await getRec(tabId)) || { host, topHost: hostOf(sender.tab.url), steps: [], kinds: [] };
+	if (!host || !msg.step || rec.host !== host) {
+		// No host, or a click in another frame (e.g. a settings layer opened in a new iframe): not supported.
+		await disarm(tabId);
+		await flashBadge(tabId, 'fail');
+		return { ok: false };
+	}
+	const step = Object.fromEntries(STEP_FIELDS.map((f) => [f, msg.step[f] ?? null]));
+	step.hosts ||= [];
+	if (!rec.steps.length) step.generic = !!msg.step.generic;
+	else if (typeof msg.step.checked === 'boolean') step.checked = msg.step.checked;
+	const kind = ['accept', 'reject', 'save', 'settings', 'toggle'].includes(msg.kind) ? msg.kind : '';
+	rec.steps.push(step);
+	rec.kinds.push(kind);
+	await chrome.storage.session.set({ ['rec:' + tabId]: rec });
+	if (kind === 'accept' || kind === 'reject' || kind === 'save' || rec.steps.length >= MAX_STEPS) return finishTeaching(tabId);
+	await broadcast(tabId, { type: 'cc:recording', steps: rec.steps.length }).catch(() => {});
+	await setBadge(tabId, 'pick'); // the click may have started a navigation-like refresh of the badge
+	return { ok: true };
+}
+
+/** Save the recorded steps as a rule and stop teaching (without steps, just stop). */
+async function finishTeaching(tabId) {
+	const rec = await getRec(tabId);
+	if (!rec?.steps.length) return disarm(tabId);
+	await chrome.storage.session.remove(['armed:' + tabId, 'rec:' + tabId]);
+	await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
+	const [first, ...next] = rec.steps;
+	const toggles = next.filter((s) => typeof s.checked === 'boolean').map((s) => s.checked);
+	const rule = {
+		id: newId(),
+		host: rec.host,
+		topHost: rec.topHost,
+		container: first.container,
+		hosts: first.hosts,
+		selector: first.selector,
+		text: first.text,
+		generic: first.generic,
+		action: actionOfSteps(rec.kinds, toggles),
+		created: Date.now(),
+	};
+	if (next.length) rule.next = next;
+	// Replace earlier rules for the same host + anchor (re-teaching a site overrides).
+	const old = (await getRules()).filter(
+		(r) => r.host === rule.host && (r.container || r.hosts?.[0] || '') === (rule.container || rule.hosts?.[0] || ''),
+	);
+	await deleteRules(old.map((r) => r.id));
+	await saveRule(rule);
+	// The icon shows Reject or Accept; without a guess, "OK" until the user answers in the bar.
+	if (rule.action) await markDone(tabId, rule.action);
+	else await flashBadge(tabId, 'saved');
+	// Ask Accept or Reject only when it could not be guessed (needed for sharing); the bar lives in the top frame.
+	const last = next.length ? next[next.length - 1] : first;
+	if (!rule.action) sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: '', text: last.text || last.selector || '' });
+	return { ok: true, rule };
+}
+
+/** Esc, the toolbar icon or a navigation while teaching: keep what was recorded, or just stop if nothing was. */
+async function endTeaching(tabId) {
+	return (await getRec(tabId))?.steps.length ? finishTeaching(tabId) : disarm(tabId);
 }
 
 // For tests: upload pending votes and download shared rules now.
@@ -115,18 +202,19 @@ globalThis.ccArm = async (tabId) => {
 };
 
 chrome.action.onClicked.addListener(async (tab) => {
-	if (await isArmed(tab.id)) await disarm(tab.id);
+	if (await isArmed(tab.id)) await serially(() => endTeaching(tab.id));
 	else await arm(tab.id);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-	chrome.storage.session.remove(['armed:' + tabId, 'done:' + tabId]);
+	chrome.storage.session.remove(['armed:' + tabId, 'done:' + tabId, 'rec:' + tabId]);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, info) => {
-	if (info.status === 'loading' && info.url) {
-		chrome.storage.session.remove('done:' + tabId).then(() => refreshBadge(tabId));
-	}
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+	if (info.status !== 'loading') return;
+	if (info.url) chrome.storage.session.remove('done:' + tabId).then(() => refreshBadge(tabId));
+	// A click that reloads or leaves the page (e.g. "Save" submitting a form) ends the teaching with what was recorded.
+	if (await getRec(tabId)) await serially(() => finishTeaching(tabId));
 });
 
 // ---------- context menu on the toolbar icon ----------
@@ -137,7 +225,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 /** Guess the action of rules stored without one, and retry unclassified ones (the guesser may have improved). */
 async function migrateActions() {
 	for (const rule of await getRules()) {
-		if (rule.action) continue;
+		if (rule.action || rule.next?.length) continue; // a multi-step rule's action comes from its last steps, not the first text
 		const action = guessAction(rule.text, rule.selector || '');
 		if (action !== rule.action) await saveRule({ ...rule, action });
 	}
@@ -278,10 +366,10 @@ async function handle(msg, sender) {
 	switch (msg.type) {
 		// --- ours ---
 		case 'cc:state': {
-			const [settings, armed] = await Promise.all([getSettings(), isArmed(tabId)]);
+			const [settings, armed, rec] = await Promise.all([getSettings(), isArmed(tabId), getRec(tabId)]);
 			const disabled = isDisabled(settings, sender.tab.url);
 			const { rules } = await rulesFor(normHost(msg.host), settings);
-			return { armed, disabled, rules: disabled ? [] : rules };
+			return { armed, steps: rec?.steps.length || 0, disabled, rules: disabled ? [] : rules };
 		}
 		// --- from the options page ---
 		case 'cc:syncNow':
@@ -290,35 +378,15 @@ async function handle(msg, sender) {
 		case 'cc:newUserId':
 			await newUserId();
 			return { userId: await getUserId() };
-		case 'cc:picked': {
-			const rule = {
-				id: newId(),
-				host: normHost(msg.host),
-				topHost: hostOf(sender.tab.url),
-				...msg.rule,
-				action: ['accept', 'reject'].includes(msg.rule?.action) ? msg.rule.action : '',
-				created: Date.now(),
-			};
-			if (!rule.host) {
-				await disarm(tabId);
-				await flashBadge(tabId, 'fail');
-				return { ok: false };
-			}
-			// Replace earlier rules for the same host + anchor (re-teaching a site overrides).
-			const old = (await getRules()).filter(
-				(r) => r.host === rule.host && (r.container || r.hosts?.[0] || '') === (rule.container || rule.hosts?.[0] || ''),
-			);
-			await deleteRules(old.map((r) => r.id));
-			await saveRule(rule);
-			await chrome.storage.session.remove('armed:' + tabId);
-			await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
-			// The icon shows Reject or Accept; without a guess, "OK" until the user answers in the bar.
-			if (rule.action) await markDone(tabId, rule.action);
-			else await flashBadge(tabId, 'saved');
-			// Ask Accept or Reject only when it could not be guessed (needed for sharing); the bar lives in the top frame.
-			if (!rule.action) sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: rule.action, text: rule.text || rule.selector || '' });
-			return { ok: true, rule };
-		}
+		case 'cc:step':
+			return serially(() => recordStep(tabId, msg, sender));
+		case 'cc:finish':
+			// ifSteps: the content script saw the banner go away after that many steps; a later click wins.
+			return serially(async () => {
+				const rec = await getRec(tabId);
+				if (!rec || (msg.ifSteps && rec.steps.length !== msg.ifSteps)) return { ok: false };
+				return finishTeaching(tabId);
+			});
 		case 'cc:setAction': {
 			const rule = (await getRules()).find((r) => r.id === msg.id);
 			if (!rule || !['accept', 'reject'].includes(msg.action)) return { ok: false };
@@ -327,7 +395,7 @@ async function handle(msg, sender) {
 			return { ok: true };
 		}
 		case 'cc:cancel':
-			await disarm(tabId);
+			await serially(() => endTeaching(tabId));
 			return { ok: true };
 		case 'cc:hit':
 			await recordHit(msg.id);

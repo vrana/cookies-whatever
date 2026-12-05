@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Two-layer banner</title>
+<body>
+<p>The first layer offers Accept and Settings; Reject is only in the settings layer.</p>
+<div id="notice" style="position:fixed;bottom:0;left:0;right:0;background:#eee;padding:10px">
+	<div class="layer1">We use cookies. <button class="accept">Accept all</button> <button class="settings">Cookie settings</button></div>
+</div>
+<script>
+const notice = document.getElementById('notice');
+const close = (choice) => {
+	document.body.dataset.choice = choice;
+	notice.remove();
+};
+notice.querySelector('.accept').onclick = () => close('accept');
+notice.querySelector('.settings').onclick = () => {
+	notice.querySelector('.layer1').remove();
+	setTimeout(() => { // the settings layer appears after a short animation
+		const layer = document.createElement('div');
+		layer.className = 'layer2';
+		layer.innerHTML = 'Your choice: <button class="reject">Reject all</button> <button class="accept-all">Accept all</button>';
+		notice.append(layer);
+		layer.querySelector('.reject').onclick = () => close('reject');
+		layer.querySelector('.accept-all').onclick = () => close('accept');
+	}, 300);
+};
+</script>
+</body>

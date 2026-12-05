@@ -2,9 +2,19 @@
 // Server: server/public/api.php. No per-site requests are ever made; the whole list is downloaded.
 import { getRules, getSettings, hostMatches, saveRule } from './rules.js';
 
-/** Identity of a rule. Must match ruleKey() in server/lib.php. */
+/** A step as it enters the rule key: the same shape as the first step, plus a switch's target state. */
+function stepKey(s) {
+	return [s.container || '', s.hosts || [], s.selector || '', s.selector ? '' : s.text || '', typeof s.checked === 'boolean' ? s.checked : null];
+}
+
+/**
+ * Identity of a rule. Must match ruleKey() in server/lib.php.
+ * One-step rules keep the key they had before multi-step rules existed; further steps (`next`) are appended.
+ */
 export async function ruleKey(rule) {
-	const json = JSON.stringify([rule.host, rule.container || '', rule.hosts || [], rule.selector || '', rule.selector ? '' : rule.text || '']);
+	const parts = [rule.host, rule.container || '', rule.hosts || [], rule.selector || '', rule.selector ? '' : rule.text || ''];
+	if (rule.next?.length) parts.push(rule.next.map(stepKey));
+	const json = JSON.stringify(parts);
 	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json));
 	return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -51,8 +61,18 @@ export function isPrivateHost(host) {
 
 /** Exactly what is sent to the server for a rule (no topHost, no stats). */
 function payload(rule) {
-	const { host, container, hosts, selector, text, generic, action } = rule;
-	return { host, container: container || null, hosts: hosts || [], selector: selector || null, text: text || '', generic: !!generic, action };
+	const { host, container, hosts, selector, text, generic, action, next } = rule;
+	const out = { host, container: container || null, hosts: hosts || [], selector: selector || null, text: text || '', generic: !!generic, action };
+	if (next?.length) {
+		out.next = next.map((s) => ({
+			container: s.container || null,
+			hosts: s.hosts || [],
+			selector: s.selector || null,
+			text: s.text || '',
+			checked: typeof s.checked === 'boolean' ? s.checked : null,
+		}));
+	}
+	return out;
 }
 
 // ---------- upload queue ----------
@@ -68,7 +88,7 @@ async function setQueue(pending) {
 /** Add a vote/unvote; a pending opposite operation for the same key cancels out. */
 async function enqueue(op) {
 	const queue = await getQueue();
-	const same = queue.findIndex((o) => o.key === op.key);
+	const same = queue.findIndex((o, i) => o.key === op.key && !(i === 0 && sending?.key === o.key && sending.action === o.action));
 	if (same >= 0) {
 		const prev = queue.splice(same, 1)[0];
 		if (prev.action === 'vote' && op.action === 'unvote') return setQueue(queue); // never reached the server
@@ -98,6 +118,7 @@ async function post(serverUrl, action, body) {
 }
 
 let flushing = null;
+let sending = null; // the op being posted: it may reach the server, so a later opposite op must not cancel it
 export function flush() {
 	flushing ??= doFlush().finally(() => (flushing = null));
 	return flushing;
@@ -111,7 +132,10 @@ async function doFlush() {
 		const [op] = await getQueue();
 		if (!op) return;
 		try {
-			const data = await post(settings.serverUrl, op.action, op.action === 'vote' ? { user, rule: op.rule } : { user, key: op.key });
+			sending = op;
+			const data = await post(settings.serverUrl, op.action, op.action === 'vote' ? { user, rule: op.rule } : { user, key: op.key }).finally(
+				() => (sending = null),
+			);
 			if (op.action === 'vote' && data?.key && data.key !== op.key) {
 				console.warn('Cookies Whatever: server key differs', op.key, data.key);
 			}
@@ -128,7 +152,10 @@ async function doFlush() {
 
 async function markShared(key) {
 	for (const rule of await getRules()) {
-		if (!rule.shared && (await ruleKey(rule)) === key) await saveRule({ ...rule, shared: true });
+		if (rule.shared || (await ruleKey(rule)) !== key) continue;
+		// Re-read right before writing: a rule deleted meanwhile (e.g. replaced by re-teaching) must not come back.
+		const current = (await chrome.storage.sync.get('r:' + rule.id))['r:' + rule.id];
+		if (current && JSON.stringify(current) === JSON.stringify(rule)) await saveRule({ ...current, shared: true });
 	}
 }
 
@@ -163,7 +190,8 @@ export async function onStorageChanged(changes, area) {
 		if (!k.startsWith('r:')) continue;
 		const oldKey = oldValue ? await ruleKey(oldValue) : null;
 		const newKey = newValue ? await ruleKey(newValue) : null;
-		if (oldValue?.shared && oldKey !== newKey) {
+		// A rule not marked shared yet may still have its vote queued or on the way: withdraw it too.
+		if (oldValue && oldKey !== newKey && (oldValue.shared || (share && shareable(oldValue)))) {
 			await queueUnvote(oldValue);
 			touched = true;
 		}

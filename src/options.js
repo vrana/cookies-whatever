@@ -19,6 +19,17 @@ function status(text) {
 	setTimeout(() => ($('status').textContent = ''), 3000);
 }
 
+/** A further step of a multi-step rule, for display: its text (or selector), and for a switch the state it is set to. */
+function stepLabel(s) {
+	const state = s.checked === true ? ' (on)' : s.checked === false ? ' (off)' : '';
+	return (s.text || s.selector || '?') + state;
+}
+
+/** The selector of a step, prefixed by its container when that differs from the first step's. */
+function stepSelector(s, first) {
+	return (s.container && s.container !== first.container ? s.container + ' ' : '') + (s.selector || '');
+}
+
 function fmtDate(ts) {
 	return ts ? new Date(ts).toLocaleString() : '';
 }
@@ -41,7 +52,22 @@ async function renderRules() {
 				await saveRule(r);
 				status('Saved');
 			});
-			return el('td', {}, input);
+			const td = el('td', {}, input);
+			// The further steps of a multi-step rule: their selectors are editable too, the texts are shown below.
+			for (const step of r.next || []) {
+				if (field === 'selector') {
+					const sub = el('input', { type: 'text', value: step.selector || '', title: 'Then: ' + stepLabel(step) });
+					sub.addEventListener('change', async () => {
+						step.selector = sub.value.trim() || null;
+						await saveRule(r);
+						status('Saved');
+					});
+					td.append(sub);
+				} else if (field === 'text') {
+					td.append(el('div', { className: 'step', textContent: '→ ' + stepLabel(step) }));
+				}
+			}
+			return td;
 		};
 		const action = el('select', { className: r.action ? '' : 'unset', title: r.action ? '' : 'Choose Accept or Reject to share this rule' });
 		if (!r.action) action.append(el('option', { value: '', textContent: '?' }));
@@ -201,8 +227,8 @@ async function renderShared() {
 				{},
 				el('td', { textContent: r.host }),
 				el('td', {}, el('code', { textContent: (r.container || '') + shadow })),
-				el('td', {}, el('code', { textContent: r.selector || '' })),
-				el('td', { textContent: r.text }),
+				el('td', {}, el('code', { textContent: [r.selector || '', ...(r.next || []).map((s) => stepSelector(s, r))].join('\n') })),
+				el('td', { textContent: [r.text, ...(r.next || []).map((s) => '→ ' + stepLabel(s))].join('\n') }),
 				el('td', { textContent: [r.reject && `reject ${r.reject}`, r.accept && `accept ${r.accept}`].filter(Boolean).join(', ') }),
 				el('td', { textContent: r.generic ? `yes (${r.genericVotes} across sites)` : '' }),
 				el('td', { className: 'num', textContent: r.votes }),

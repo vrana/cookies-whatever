@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Banner with switches</title>
+<body>
+<p>The settings layer has a checkbox, an ARIA switch and Save. With <code>?off</code> both switches start off.</p>
+<div id="notice" style="position:fixed;bottom:0;left:0;right:0;background:#eee;padding:10px">
+	<div class="layer1">We use cookies. <button class="accept">Accept all</button> <button class="settings">Preferences</button></div>
+</div>
+<script>
+const notice = document.getElementById('notice');
+const on = location.search !== '?off';
+notice.querySelector('.accept').onclick = () => {
+	document.body.dataset.choice = 'accept';
+	notice.remove();
+};
+notice.querySelector('.settings').onclick = () => {
+	notice.querySelector('.layer1').remove();
+	setTimeout(() => {
+		const layer = document.createElement('div');
+		layer.className = 'layer2';
+		layer.innerHTML = `<label><input type="checkbox" id="analytics"${on ? ' checked' : ''}> Analytics</label>
+			<button type="button" role="switch" id="marketing" aria-checked="${on}">Marketing</button>
+			<button class="save">Save my choices</button>`;
+		notice.append(layer);
+		const marketing = layer.querySelector('#marketing');
+		marketing.onclick = () => marketing.setAttribute('aria-checked', String(marketing.getAttribute('aria-checked') !== 'true'));
+		layer.querySelector('.save').onclick = () => {
+			document.body.dataset.choice = `save:analytics=${layer.querySelector('#analytics').checked},marketing=${marketing.getAttribute('aria-checked')}`;
+			notice.remove();
+		};
+	}, 300);
+};
+</script>
+</body>

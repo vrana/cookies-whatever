@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS rules (
 	container VARCHAR(500) NULL, -- banner fingerprint
 	hosts TEXT NOT NULL, -- JSON array of shadow-host selectors
 	selector VARCHAR(1000) NULL,
+	next TEXT NULL, -- JSON array of the clicks after the first one; NULL for a one-click rule
 	generic TINYINT NOT NULL DEFAULT 0, -- eligible for generic use: the anchor looks like a consent banner
 	blocked TINYINT NOT NULL DEFAULT 0,
 	created DATE NOT NULL,

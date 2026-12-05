@@ -1,17 +1,21 @@
 // Unit tests for pure functions (no browser).
 import assert from 'node:assert/strict';
-import { guessAction } from '../src/action.js';
-import { applicableShared } from '../src/share.js';
+import { actionOfSteps, classifyStep, guessAction } from '../src/action.js';
+import { applicableShared, ruleKey } from '../src/share.js';
 
 let failures = 0;
+const pending = [];
 function test(name, fn) {
-	try {
-		fn();
-		console.log(`ok   ${name}`);
-	} catch (e) {
-		failures++;
-		console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`);
-	}
+	const run = async () => {
+		try {
+			await fn();
+			console.log(`ok   ${name}`);
+		} catch (e) {
+			failures++;
+			console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`);
+		}
+	};
+	pending.push(run());
 }
 
 test('guessAction from button text', () => {
@@ -57,5 +61,48 @@ test('applicableShared generic rules', () => {
 	assert.equal(applicableShared([g], 'z.test', [{ host: 'q.test', container: '#cookie-consent' }], 2, 'reject').length, 0, 'own rule with the same anchor wins');
 });
 
+test('classifyStep: what a click while teaching means', () => {
+	const cases = {
+		reject: ['Reject all', 'Odmítnout vše'],
+		accept: ['Accept all', 'OK'],
+		save: ['Save my choices', 'Allow selection', 'Uložit nastavení', 'Confirm', 'Speichern'],
+		settings: ['Cookie settings', 'Preferences', 'Manage options', 'Nastavení'],
+		'': ['✓', '×', 'Close'],
+	};
+	for (const [expected, texts] of Object.entries(cases)) {
+		for (const t of texts) assert.equal(classifyStep(t), expected, JSON.stringify(t));
+	}
+});
+
+test('actionOfSteps: a decision wins, Save takes the switches', () => {
+	assert.equal(actionOfSteps(['settings', 'reject'], []), 'reject');
+	assert.equal(actionOfSteps(['settings', 'toggle', 'toggle', 'save'], [false, false]), 'reject');
+	assert.equal(actionOfSteps(['settings', 'toggle', 'save'], [true]), 'accept');
+	assert.equal(actionOfSteps(['settings', 'toggle', 'toggle', 'save'], [false, true]), '', 'mixed');
+	assert.equal(actionOfSteps(['settings', 'save'], []), '', 'Save without switches');
+	assert.equal(actionOfSteps(['settings'], []), '', 'ended by Done');
+});
+
+test('ruleKey: one-click rules keep their keys; steps match server/test.php', async () => {
+	const rule = {
+		host: 'layered.test',
+		container: '#notice',
+		hosts: [],
+		selector: 'button.settings',
+		text: 'Cookie settings',
+		next: [
+			{ container: '#notice', hosts: [], selector: 'input#analytics', text: 'Analytics', checked: false },
+			{ container: null, hosts: ['#x'], selector: null, text: 'Uložit výběr' },
+		],
+	};
+	assert.equal(await ruleKey(rule), 'abf6ce2a971f612bbeb9fb1db29159c576101eda38d012f78f8c7f4cfceb731b');
+	assert.equal(await ruleKey({ ...rule, next: [] }), 'a80ac34e7fba8c1729894d7a7a46ef447f323c0e94b92c3406905074a372ea42');
+	assert.equal(
+		await ruleKey({ host: 'widget.test', container: '#cookie-consent', hosts: [], selector: 'div.actions > button:nth-of-type(3)', text: 'x' }),
+		'a5648ca56d370dc07ea22a61c79eb2a452200d6086c99f008f6d96453f7771de',
+	);
+});
+
+await Promise.all(pending);
 console.log(failures ? `\n${failures} unit test(s) failed` : '\nAll unit tests passed\n');
 if (failures) process.exit(1);

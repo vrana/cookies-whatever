@@ -21,14 +21,15 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 ## Architecture
 
 **Messaging.** `content.js` runs at `document_start` in every frame (`all_frames`, `match_about_blank`, `match_origin_as_fallback`). It talks to `background.js` over `chrome.runtime` messages of two kinds:
-- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:picked`, `cc:cancel`, `cc:hit` and `cc:setAction` from content; `cc:arm` and `cc:disarm` broadcast from the background; `cc:saved` sent from the background to the top frame (frameId 0).
+- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:step`, `cc:finish`, `cc:cancel`, `cc:hit` and `cc:setAction` from content; `cc:arm`, `cc:recording` and `cc:disarm` broadcast from the background; `cc:saved` sent from the background to the top frame (frameId 0).
 - Any other type belongs to the autoconsent protocol. Content sends `init`, `eval`, `autoconsentDone` and similar. The background replies with `initResp` and `evalResp`, sent back to the exact `frameId`.
 
 **Teaching.**
 - The background tracks the "armed" state per tab in `chrome.storage.session`, because the service worker can be stopped at any time.
 - Arming broadcasts `cc:arm` to all frames, including cross-origin iframes. If no frame answers (the tab was open before the extension was installed), the background injects `content.js` with `executeScript` and tries again.
 - The picker's capture-phase click listener does **not** call `preventDefault`. It builds the rule synchronously, before the page's own handler removes the banner.
-- The rule's `action` (`reject`, `accept` or `''` when unknown) is guessed by `guessAction()` in `src/action.js` from the button text, then from its attributes. Only when it is `''`, the background sends `cc:saved` to the top frame, which shows a shadow-DOM bar asking Accept or Reject (`cc:setAction`).
+- **Multi-step.** Each click while armed is a `cc:step` with a `kind` from `classifyStep()` (`accept`, `reject`, `save`, `settings`, `''`) or `toggle` for a switch (stored as `checked`, its state after the click). The background collects the steps in `rec:<tabId>` in `chrome.storage.session`, one at a time through `serially()`, and keeps teaching (`cc:recording` updates the hint) until a decisive kind (`accept`/`reject`/`save`), `MAX_STEPS`, Done or an unknown click whose banner disappeared (`cc:finish`), Esc (`cc:cancel`), the icon, or a navigation. `finishTeaching()` saves the first step as the rule and the rest as `next`. Steps must all come from the frame of the first click.
+- The rule's `action` (`reject`, `accept` or `''` when unknown) comes from `actionOfSteps()`: the last click if it decides, or Save after switches all set off (reject) or on (accept). One-click rules thus use `guessAction()` in `src/action.js`, from the button text, then from its attributes. Only when it is `''`, the background sends `cc:saved` to the top frame, which shows a shadow-DOM bar asking Accept or Reject (`cc:setAction`).
 
 **Rules** (`src/selector.js`, `src/rules.js`).
 - `host` is the host of the **frame** where the click happened, not the top page. That is how a `widget.packeta.com` rule works on every shop that embeds the widget. `topHost` is only informational.
@@ -45,7 +46,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 
 **Toolbar icon.** `done:<tabId>` in `chrome.storage.session` holds `{action}` of the last click on the page (teaching, `cc:hit` with the rule's action, `autoconsentDone`), cleared on navigation. `refreshBadge()` then sets the per-tab icon `icons/{accept,reject}-{16,32}.png` (drawn in `build.mjs`), or the `✓` badge when the action is unknown.
 
-**Replay.** Content asks for `cc:state`. The background returns the frame's own rules plus all generic rules. Content then retries on a throttled `MutationObserver` and a 500 ms poll until 20 s after `load`. Each rule clicks at most once per frame per page load.
+**Replay.** Content asks for `cc:state`. The background returns the frame's own rules plus all generic rules. Content then retries on a throttled `MutationObserver` and a 500 ms poll until 20 s after `load`. Each rule clicks at most once per frame per page load. The `next` steps of a rule follow in order, each within `STEP_TIMEOUT` of the previous one; a switch is clicked only when its state differs from `checked`. A click made before `load` is repeated once, `LATE_RETRY` after `load`, if its element is still visible and the next step has not appeared: server-rendered banners are visible before the scripts at the end of the page bind their handlers (e.g. jQuery delegated `$(document).on('click', ...)`).
 
 **Autoconsent integration.**
 - The background decides `enabled` in `initResp`. Autoconsent is disabled in a frame when the frame's host already has a user rule, when teaching is armed, or when the site is on the disabled list. That is how user rules win.
@@ -53,7 +54,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 - Eval rules run as `evalSnippets[snippetId]` in the MAIN world through `chrome.scripting.executeScript`. `node_modules/@duckduckgo/autoconsent/dist/addon-mv3/` contains the upstream reference implementation of this protocol.
 
 **Shared rules** (`src/share.js`, `server/`).
-- **Rule identity.** A rule is identified by `ruleKey`: sha256 of `JSON.stringify([host, container||'', hosts, selector||'', selector ? '' : text])`. PHP `ruleKey()` in `server/lib.php` must produce the same hash; its `json_encode` flags are chosen for that, and `server/test.php` checks fixed test vectors. Change both together.
+- **Rule identity.** A rule is identified by `ruleKey`: sha256 of `JSON.stringify([host, container||'', hosts, selector||'', selector ? '' : text])`, with the `next` steps (`stepKey()`) appended only when there are any, so one-click keys are unchanged. PHP `ruleKey()` in `server/lib.php` must produce the same hash; its `json_encode` flags are chosen for that, and `server/test.php` checks fixed test vectors. Change both together.
 - **Uploading.** Uploads are driven entirely by `chrome.storage.onChanged` on `r:*` keys (`onStorageChanged`), not by the code paths that teach, delete or edit rules:
   - a new or changed rule is voted for
   - when a rule marked `shared` is removed or its key changes, the old key is unvoted.

@@ -70,6 +70,12 @@ $ip = ipHash('192.0.2.1');
 check('rule key matches the JS implementation (src/share.js)', function () {
 	eq('a5648ca56d370dc07ea22a61c79eb2a452200d6086c99f008f6d96453f7771de', ruleKey('widget.test', '#cookie-consent', [], 'div.actions > button:nth-of-type(3)', 'ignored'), 'plain');
 	eq('1b009604d1dbf6a5fec1d6ce4b2e9bd356889eaada6603361d0edde7a12656c6', ruleKey('shop.test', null, ['#usercentrics-root'], null, "Přijmout vše \u{2028} \"/\\ </x>\t\u{1}"), 'unicode');
+	$r = normalizeRule(['host' => 'layered.test', 'container' => '#notice', 'hosts' => [], 'selector' => 'button.settings', 'text' => 'Cookie settings', 'next' => [
+		['container' => '#notice', 'hosts' => [], 'selector' => 'input#analytics', 'text' => 'Analytics', 'checked' => false],
+		['container' => null, 'hosts' => ['#x'], 'selector' => null, 'text' => 'Uložit výběr'],
+	]]);
+	eq('abf6ce2a971f612bbeb9fb1db29159c576101eda38d012f78f8c7f4cfceb731b', ruleKey($r['host'], $r['container'], $r['hosts'], $r['selector'], $r['text'], $r['next']), 'multi-step');
+	eq('a80ac34e7fba8c1729894d7a7a46ef447f323c0e94b92c3406905074a372ea42', ruleKey($r['host'], $r['container'], $r['hosts'], $r['selector'], $r['text']), 'first step alone');
 });
 
 check('validation', function () use ($widget, $ip) {
@@ -142,6 +148,32 @@ check('generic is voted: at least half of the voters must want it', function () 
 	eq(5, byKey(ruleKey('other.test', '#cookie-consent', [], $widget['selector'], ''))['genericVotes'], 'only opted-in votes count');
 	foreach ([9, 10, 11] as $u) {
 		unvote(uid($u), $key, $ip);
+	}
+});
+
+check('multi-step rules: further steps are part of the key and exported', function () use ($widget) {
+	$ip = ipHash('192.0.2.4');
+	$steps = ['selector' => 'button.settings', 'text' => 'Cookie settings', 'next' => [
+		['container' => '#cookie-consent', 'hosts' => [], 'selector' => 'input#analytics', 'text' => 'Analytics', 'checked' => false],
+		['container' => '#cookie-consent', 'hosts' => [], 'selector' => 'button.save', 'text' => 'Save'],
+	]] + $widget;
+	throwsApi(fn() => vote(uid(1), ['next' => 'x'] + $steps, $ip), 'next not a list');
+	throwsApi(fn() => vote(uid(1), ['next' => array_fill(0, 6, $steps['next'][1])] + $steps, $ip), 'too many steps');
+	throwsApi(fn() => vote(uid(1), ['next' => [['checked' => 'no'] + $steps['next'][0]]] + $steps, $ip), 'bad checked');
+	$key = vote(uid(40), $steps, $ip);
+	vote(uid(41), $steps, $ip);
+	$oneStep = vote(uid(42), ['next' => []] + $steps, $ip);
+	eq(true, $key !== $oneStep, 'different keys');
+	$r = byKey($key);
+	eq(2, $r['votes'], 'votes');
+	eq([
+		['container' => '#cookie-consent', 'hosts' => [], 'selector' => 'input#analytics', 'text' => 'Analytics', 'checked' => false],
+		['container' => '#cookie-consent', 'hosts' => [], 'selector' => 'button.save', 'text' => 'Save', 'checked' => null],
+	], $r['next'], 'steps exported');
+	eq(2, $r['genericVotes'], 'generic votes count only the same steps');
+	eq(false, isset(byKey($oneStep)['next']), 'one-step rule has no next');
+	foreach ([40, 41, 42] as $u) {
+		unvote(uid($u), $u === 42 ? $oneStep : $key, $ip);
 	}
 });
 

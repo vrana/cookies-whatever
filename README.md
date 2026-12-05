@@ -7,6 +7,8 @@ A Chrome and Firefox extension that clicks cookie-consent buttons for you, using
 3. The extension guesses whether the button **Rejects** or **Accepts** cookies from its text (in English, Czech, Slovak, German, French, Spanish, Italian, Dutch and Polish). Only when it can't guess, a bar at the top of the page asks you. You can change it in the options page.
 4. From then on that button is clicked automatically.
 
+Some banners have Reject only behind a "Settings" button. Just keep clicking: a click on Settings, Preferences or a switch keeps teaching ("Step 2: click the next button…"), and the click that decides (Reject all, Accept all, Save my choices) ends it. **Done** in the hint, **Esc** or the toolbar icon end it with the clicks so far. All the clicks are saved as one rule and replayed in order. Switches (checkboxes, `role=switch`) are stored with the state you left them in and are only clicked on replay when their state differs. Save after switching everything off counts as Reject. All the clicks must be in the same frame; a rule has at most six.
+
 It works inside iframes. For example, the Packeta pickup-point widget on itoner.cz is a `widget.packeta.com` iframe with its own CookieFirst banner.
 
 Sites you haven't taught fall back to DuckDuckGo's [autoconsent](https://github.com/duckduckgo/autoconsent) (MPL-2.0), which knows many consent platforms (CMPs). Your own rules always win.
@@ -32,6 +34,7 @@ A rule stores:
 - `text` – the button's text, used as a fallback when the selector no longer matches.
 - `hosts` – a chain of shadow hosts, for banners rendered in an open shadow DOM.
 - `action` – `reject` or `accept`, what the button does. Your own rules always click what you taught; the action matters for sharing.
+- `next` – for a rule taught with several clicks, the further steps in order, each with its own `container`, `hosts`, `selector` and `text`, and `checked` for a switch. On replay each step waits up to 10 s for its button to appear.
 - `generic` – set when the container name looks consent-related. The rule is then also applied on **any** site where that container appears, so teaching one CookieFirst or Eshop-rychle banner covers every site that uses it. You can untick this in the options page.
 
 After a page loads, rules are retried on DOM changes for up to 20 s after the `load` event. Each rule clicks at most once per frame per page load. Teaching a site again replaces its rule for the same banner.
@@ -42,7 +45,7 @@ Rules are stored in `chrome.storage.sync`, so they follow your Chrome profile. H
 
 Rules are shared between users through a small PHP/MariaDB server (`server/`, running at `cookies.vrana.cz`).
 
-- **Votes.** Every rule you teach is uploaded as your vote. A rule's vote count is the number of different users who taught the same button: same frame host, banner container and selector. Deleting or re-teaching a rule withdraws your vote. For a generic rule, votes from all sites with the same banner and button add up.
+- **Votes.** Every rule you teach is uploaded as your vote. A rule's vote count is the number of different users who taught the same button: same frame host, banner container and selector (and the same further steps). Deleting or re-teaching a rule withdraws your vote. For a generic rule, votes from all sites with the same banner and button add up.
 - **Accept or Reject.** Each vote also says whether the button rejects or accepts. A shared rule's action is the majority of its votes (none on a tie).
 - **What to click.** Options → *On sites I haven't taught, click* Reject (default), Accept, or Reject or Accept. With Reject, only rules voted as reject are used and only reject votes count toward the threshold; Accept works the same way. Reject or Accept counts all votes. The preference also drives the autoconsent fallback (opt out or opt in).
 - **Generic.** A shared rule is generic when its banner container looks consent-related **and** at least half of its voters kept *Generic* ticked.
@@ -51,7 +54,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 - **Firefox.** Firefox requires opt-in consent before an extension sends browsing data, so sharing starts off there: the options page opens after install, and ticking *Share the rules I teach* shows Firefox's own consent prompt (data types `browsingActivity` and `websiteActivity`, both optional). Nothing is uploaded until it is granted. Using shared rules needs no consent, since it only downloads.
 - **Privacy.**
   - Users are random 128-bit IDs, stored in `chrome.storage.sync`, so your devices count as one user.
-  - An upload contains only the frame host, the container and button selectors, the button text, Accept/Reject, the generic flag and the ID. The page URL and the top-level site are never sent.
+  - An upload contains only the frame host, the container and button selectors, the button text (for each step of a multi-step rule), Accept/Reject, the generic flag and the ID. The page URL and the top-level site are never sent.
   - Hosts that look private (IP addresses, `localhost`, single-label names, `.local`, `.lan`, `.internal`, …) are never uploaded.
   - The rule list is downloaded as a whole every 6 hours and on "Sync now", so the server never learns which sites you visit.
   - The server stores dates only, never times. It keeps IP addresses only as a keyed hash for one day, for rate limiting.
@@ -64,13 +67,13 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) and a random `ip_secret`.
 4. Requires PHP 8.1+ with `pdo_mysql`.
 
-Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes).
+Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes, `002-rule-next-steps.sql` adds the further steps of multi-step rules).
 
 The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Site: same-origin`, and the session cookie is `SameSite=Strict`. The web server's own access logs on vrana.cz are outside this code.
 
 ## UI
 
-- **Toolbar icon**: start or cancel teaching. **Esc** also cancels. After something is clicked on the page, by teaching, a rule or the fallback, the icon shows what: a red ✗ for Reject or a green ✓ for Accept. The badge shows `PICK` while teaching, `OK` when a rule is saved whose action isn't known yet, `✓` when something was handled with an unknown action, `off` when the site is disabled, and `×` when the page can't be scripted.
+- **Toolbar icon**: start teaching, or end it (saving the clicks so far). **Esc** does the same. After something is clicked on the page, by teaching, a rule or the fallback, the icon shows what: a red ✗ for Reject or a green ✓ for Accept. The badge shows `PICK` while teaching, `OK` when a rule is saved whose action isn't known yet, `✓` when something was handled with an unknown action, `off` when the site is disabled, and `×` when the page can't be scripted.
 - **Right-click the icon**: forget the rules learned on this site, disable or enable the extension on this site, or open Options.
 - **Options page**: view, edit and delete rules (including Accept/Reject), export and import JSON, what to click on untaught sites, sharing, the shared rules list, autoconsent settings (on/off, heuristics) and the list of disabled sites.
 

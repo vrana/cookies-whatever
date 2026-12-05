@@ -16,7 +16,8 @@ const server = createServer((req, res) => {
 	const file = join(fixtures, new URL(req.url, 'http://x').pathname);
 	if (!file.startsWith(fixtures) || !existsSync(file)) return res.writeHead(404).end();
 	const type = file.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8';
-	res.writeHead(200, { 'content-type': type }).end(readFileSync(file, 'utf8').replaceAll('{{PORT}}', String(port)));
+	const delay = Number(new URL(req.url, 'http://x').searchParams.get('delay')) || 0; // a slow script holds up the page's load
+	setTimeout(() => res.writeHead(200, { 'content-type': type }).end(readFileSync(file, 'utf8').replaceAll('{{PORT}}', String(port))), delay);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -207,6 +208,64 @@ await test('an unguessable button asks Accept or Reject', async () => {
 	assert.deepEqual(await done(tabId), { action: 'accept' }, 'the icon shows Accept after answering');
 });
 
+await test('two steps: Settings, then Reject all in the settings layer', async () => {
+	await page.goto(url('layered', 'layered.html'));
+	const tabId = await arm();
+	await page.click('button.settings');
+	await page.locator('text=Step 2').waitFor(); // still teaching
+	assert.equal(await badge(tabId), 'PICK');
+	await page.click('button.reject');
+	const rule = await waitFor(async () => (await rules()).find((r) => r.host === 'layered.test'), 'rule saved after the deciding click');
+	assert.equal(rule.text, 'Cookie settings');
+	assert.equal(rule.action, 'reject');
+	assert.deepEqual(rule.next.map((s) => s.text), ['Reject all']);
+	assert.equal(await choice(page.mainFrame()), 'reject');
+	await waitFor(async () => (await badge(tabId)) !== 'PICK', 'teaching ended');
+	await page.reload();
+	assert.equal(await waitFor(() => choice(page.mainFrame()), 'both steps replayed'), 'reject');
+});
+
+await test('switches are recorded as states and only switched when needed', async () => {
+	await page.goto(url('toggles', 'toggles.html'));
+	await arm();
+	await page.click('button.settings');
+	await page.click('text=Analytics'); // the checkbox's label
+	await page.click('#marketing'); // an ARIA switch
+	await page.click('button.save');
+	const rule = await waitFor(async () => (await rules()).find((r) => r.host === 'toggles.test'), 'rule saved after Save');
+	assert.deepEqual(rule.next.map((s) => s.checked), [false, false, undefined]);
+	assert.equal(rule.action, 'reject', 'Save after switching everything off');
+	assert.equal(await choice(page.mainFrame()), 'save:analytics=false,marketing=false');
+	await page.reload();
+	assert.equal(await waitFor(() => choice(page.mainFrame()), 'replay'), 'save:analytics=false,marketing=false');
+	await page.goto(url('toggles', 'toggles.html?off'));
+	assert.equal(await waitFor(() => choice(page.mainFrame()), 'replay with the switches already off'), 'save:analytics=false,marketing=false');
+});
+
+await test('a banner shown before its handlers exist is clicked again after load', async () => {
+	await page.goto(url('late', 'late.html'));
+	await page.waitForLoadState('load');
+	await arm();
+	await page.click('#settings');
+	await page.click('#reject');
+	const rule = await waitFor(async () => (await rules()).find((r) => r.host === 'late.test'), 'rule saved');
+	assert.deepEqual(rule.next.map((s) => s.text), ['Reject all']);
+	await page.reload({ waitUntil: 'commit' });
+	assert.equal(await waitFor(() => choice(page.mainFrame()), 'both steps replayed despite the early first click', 10000), 'reject');
+});
+
+await test('Done ends teaching with the steps so far', async () => {
+	await page.goto(url('layered2', 'layered.html'));
+	await arm();
+	await page.click('button.settings');
+	await page.click('text=Done');
+	const rule = await waitFor(async () => (await rules()).find((r) => r.host === 'layered2.test'), 'rule saved by Done');
+	assert.equal(rule.next, undefined);
+	assert.equal(rule.action, '');
+	await page.locator('text=Accept or Reject?').waitFor();
+	await sw.evaluate((id) => chrome.storage.sync.remove('r:' + id), rule.id); // a rule that only opens the settings is no use
+});
+
 await test('shadow DOM banner', async () => {
 	await page.goto(url('shadow', 'shadow.html'));
 	await page.locator('[data-testid=uc-deny-all-button]').waitFor();
@@ -265,6 +324,8 @@ await test('options page renders rules with their action and saves the preferenc
 	await opts.goto(new URL('options.html', sw.url()).href);
 	await opts.locator('#rules tr').first().waitFor();
 	assert.equal(await opts.locator('#rules select').count(), (await rules()).length, 'an action select per rule');
+	assert.equal(await opts.locator('#rules .step', { hasText: '→ Reject all' }).count(), 2, 'the further steps of the layered and late rules');
+	assert.equal(await opts.locator('#rules .step', { hasText: '→ Analytics (off)' }).count(), 1, 'a checkbox named by its label, with its state');
 	assert.equal(await opts.locator('#choice').inputValue(), 'reject');
 	await opts.selectOption('#choice', 'any');
 	await waitFor(async () => (await sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings.choice)) === 'any', 'choice saved');
@@ -302,11 +363,14 @@ if (php) {
 		ownRule = await waitFor(async () => (await rules()).find((r) => r.host === 'widget.test' && r.shared), 'rule marked shared', 10000);
 		const shared = await sharedRules();
 		const widget = shared.filter((r) => r.host === 'widget.test');
-		assert.equal(widget.length, 1, 'the replaced "Reject all" rule was unvoted');
+		assert.equal(widget.length, 1, 'the replaced "Reject all" rule was unvoted: ' + JSON.stringify(widget) + JSON.stringify(await sw.evaluate(async () => [await chrome.storage.local.get('pending'), await chrome.storage.sync.get()])));
 		assert.equal(widget[0].text, 'Accept all');
 		assert.equal(widget[0].votes, 1);
 		assert.equal(widget[0].action, 'accept');
 		assert.ok(shared.some((r) => r.host === 'shadow.test'), 'shadow rule uploaded');
+		const layered = shared.find((r) => r.host === 'layered.test');
+		assert.deepEqual(layered?.next?.map((s) => s.text), ['Reject all'], 'multi-step rule uploaded with its steps');
+		assert.deepEqual(shared.find((r) => r.host === 'toggles.test')?.next?.map((s) => s.checked), [false, false, null]);
 		assert.equal(await sw.evaluate(async () => (await chrome.storage.local.get('pending')).pending?.length || 0), 0, 'queue empty');
 	});
 

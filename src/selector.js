@@ -16,7 +16,9 @@ export function isStableToken(token) {
 }
 
 export function normText(el) {
-	const text = el.innerText ?? el.textContent ?? '';
+	// A checkbox or radio is named by its label, not by its value ("on").
+	const label = /^(checkbox|radio)$/.test(el.type) && el.localName === 'input' ? [...(el.labels || [])].map((l) => l.innerText).join(' ') : '';
+	const text = label || (el.innerText ?? el.textContent ?? '');
 	return (text || el.value || el.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
@@ -171,6 +173,18 @@ export function describe(el) {
 	if (!selector && !text) return null;
 	const anchor = container || hosts[0] || null;
 	return { selector, text, container, hosts, generic: isBannerish(anchor) };
+}
+
+/** On/off state of a checkbox, radio button or ARIA switch; null for anything else. */
+export function toggleState(el) {
+	if (el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) return el.checked;
+	const aria = el.getAttribute?.('aria-checked') ?? el.getAttribute?.('aria-pressed');
+	return aria === 'true' ? true : aria === 'false' ? false : null;
+}
+
+/** A switch counts as visible when it or one of its labels is (custom switches often hide the real checkbox). */
+export function isToggleVisible(el) {
+	return isVisible(el) || [...(el.labels || [])].some(isVisible);
 }
 
 export function isVisible(el) {

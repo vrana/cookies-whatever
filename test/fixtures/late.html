@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Banner whose handlers come late</title>
+<body>
+<p>The banner is in the HTML, but its click handlers are bound by a slow script at the end of the page, as jQuery's delegated <code>$(document).on('click', …)</code> on muj-toner.cz.</p>
+<div id="notice" style="position:fixed;bottom:0;left:0;right:0;background:#eee;padding:10px">
+	<div>We use cookies. <span id="accept" class="btn">Accept all</span> <span id="settings" class="btn">Settings</span></div>
+	<div id="custom" style="display:none">Your choice: <span id="reject" class="btn">Reject all</span></div>
+</div>
+<script src="late.js?delay=1500"></script>
+</body>

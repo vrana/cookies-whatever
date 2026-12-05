@@ -43,6 +43,40 @@ export function guessAction(text, attrs = '') {
 	return '';
 }
 
+// Confirms the choices made in a settings layer ("Save my choices", "Allow selection"); checked before Accept,
+// because "Allow selection" would otherwise look like accepting everything.
+const SELECTION_TEXT = /selection|selected|choices|my choice|výběr|vybran|výber|auswahl|sélection|selección|selezion|selectie|wybran/i;
+const SAVE_TEXT = /save|confirm|submit|apply|uložit|potvrdit|uložiť|potvrdiť|speichern|bestätigen|übernehmen|enregistrer|valider|confirmer|guardar|confirmar|salva|conferma|opslaan|bevestigen|zapisz|potwierdź/i;
+
+/**
+ * What a click while teaching means:
+ * 'accept' / 'reject' decides (teaching ends), 'save' confirms a settings layer (ends), 'settings' opens more (continues),
+ * '' unknown (ends when the banner goes away).
+ */
+export function classifyStep(text, attrs = '') {
+	const t = (text || '').trim();
+	if (t && SELECTION_TEXT.test(t)) return 'save';
+	const action = guessAction(t, attrs);
+	if (action) return action;
+	if (t && SAVE_TEXT.test(t)) return 'save';
+	if (t && SETTINGS_TEXT.test(t)) return 'settings';
+	return '';
+}
+
+/**
+ * The action of a multi-step rule from the kinds of its steps ('toggle' for a switch) and the switches' target states.
+ * A decision wins; "save" after turning every switch off is Reject, after turning every switch on Accept.
+ */
+export function actionOfSteps(kinds, toggles) {
+	const last = kinds[kinds.length - 1];
+	if (last === 'accept' || last === 'reject') return last;
+	if (last === 'save' && toggles.length) {
+		if (toggles.every((c) => c === false)) return 'reject';
+		if (toggles.every((c) => c === true)) return 'accept';
+	}
+	return '';
+}
+
 /** Attribute values of an element worth classifying. */
 export function attrsOf(el) {
 	return ['id', 'class', 'name', 'value', 'aria-label', 'title', 'data-testid', 'data-test', 'data-action', 'data-role', 'data-selector', 'data-cookiefirst-action']

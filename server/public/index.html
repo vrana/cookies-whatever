@@ -65,7 +65,7 @@
 <h2>How it works</h2>
 <ol class="steps">
 	<li><h3>Click the toolbar icon</h3>The badge shows <b>PICK</b> and the button under your mouse is outlined.</li>
-	<li><h3>Click the banner button</h3>"Reject all", "Souhlasím", "Nur notwendige"… The click still goes through to the page.</li>
+	<li><h3>Click the banner button</h3>"Reject all", "Souhlasím", "Nur notwendige"… The click still goes through to the page. Is Reject hidden behind Settings? Click Settings, then Reject; both clicks are remembered.</li>
 	<li><h3>Done</h3>Next time the banner shows up, that button is clicked automatically. The icon shows a red ✗ when it rejected, a green ✓ when it accepted.</li>
 </ol>
 
@@ -89,7 +89,7 @@
 <h2 id="privacy">Privacy</h2>
 <p>The extension works entirely in your browser. Sharing is the only part that talks to this server, and it is designed so that the server can't learn which sites you visit.</p>
 <ul>
-	<li><b>What is uploaded.</b> When you teach a rule, the extension sends it as your vote. A vote holds the host of the frame showing the banner (for example <code>widget.packeta.com</code>), the banner and button selectors, the button text, whether it means Accept or Reject, whether the rule may be used on other sites, and a random ID. Nothing else is sent: no page addresses, no list of the sites you visit, no history, no name or email.</li>
+	<li><b>What is uploaded.</b> When you teach a rule, the extension sends it as your vote. A vote holds the host of the frame showing the banner (for example <code>widget.packeta.com</code>), the banner and button selectors, the button text (of each click, when a rule needs several), whether it means Accept or Reject, whether the rule may be used on other sites, and a random ID. Nothing else is sent: no page addresses, no list of the sites you visit, no history, no name or email.</li>
 	<li><b>Who you are.</b> The random ID is created by the extension and isn't linked to you. It syncs between your own browsers so that you count as one vote. The options page can switch to a new ID.</li>
 	<li><b>Private hosts are never sent.</b> IP addresses, <code>localhost</code>, intranet names, <code>.local</code>, <code>.lan</code>, <code>.internal</code> and similar stay on your computer.</li>
 	<li><b>Turning it off.</b> Sharing can be switched off in the options page; deleting a rule withdraws its vote. In Firefox nothing is uploaded until you allow it in Firefox's own consent prompt.</li>
