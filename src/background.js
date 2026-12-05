@@ -59,6 +59,11 @@ async function broadcast(tabId, msg) {
 	return chrome.tabs.sendMessage(tabId, msg);
 }
 
+/** Reply to one frame. It may be gone by now (navigated, iframe removed), which is not an error. */
+function sendToFrame(tabId, frameId, msg) {
+	chrome.tabs.sendMessage(tabId, msg, { frameId }).catch(() => {});
+}
+
 async function arm(tabId) {
 	await chrome.storage.session.set({ ['armed:' + tabId]: true });
 	try {
@@ -166,7 +171,7 @@ async function autoconsentInit(msg, sender) {
 		heuristicMode: settings.heuristics ? (settings.autoAction === 'optIn' ? 'tier2' : 'reject') : 'off',
 		enablePopupMutationObserver: true,
 	};
-	chrome.tabs.sendMessage(tabId, { type: 'initResp', rules: bundle, config }, { frameId });
+	sendToFrame(tabId, frameId, { type: 'initResp', rules: bundle, config });
 }
 
 async function autoconsentEval(msg, sender) {
@@ -182,7 +187,7 @@ async function autoconsentEval(msg, sender) {
 	} catch (e) {
 		console.warn('autoconsent eval failed', msg.snippetId, e);
 	}
-	chrome.tabs.sendMessage(tabId, { id: msg.id, type: 'evalResp', result }, { frameId });
+	sendToFrame(tabId, frameId, { id: msg.id, type: 'evalResp', result });
 }
 
 async function markDone(tabId, what) {
