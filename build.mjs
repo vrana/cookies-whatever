@@ -141,6 +141,7 @@ const ff = 'dist-firefox';
 rmSync(ff, { recursive: true, force: true });
 cpSync(out, ff, { recursive: true });
 const manifest = JSON.parse(readFileSync('src/manifest.json', 'utf8'));
+if (manifest.description.length > 132) throw new Error(`manifest description has ${manifest.description.length} characters, the Chrome Web Store allows 132`);
 delete manifest.minimum_chrome_version;
 manifest.background = { scripts: ['background.js'] };
 manifest.browser_specific_settings = {

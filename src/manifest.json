@@ -1,7 +1,7 @@
 {
 	"manifest_version": 3,
 	"name": "Cookies Whatever",
-	"description": "Click the icon, click the cookie-banner button once — it is clicked automatically from then on. Falls back to DuckDuckGo autoconsent.",
+	"description": "Click the icon, then the cookie-banner button once — it is clicked automatically from then on. Falls back to DuckDuckGo autoconsent.",
 	"version": "0.1.0",
 	"minimum_chrome_version": "111",
 	"icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
