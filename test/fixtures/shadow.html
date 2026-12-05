@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shadow DOM banner</title>
+<body>
+<p>Banner rendered in an open shadow root.</p>
+<div id="usercentrics-root"></div>
+<script>
+	setTimeout(() => {
+		const root = document.getElementById('usercentrics-root').attachShadow({ mode: 'open' });
+		root.innerHTML = `<div class="sc-1x2y3z" style="position:fixed;bottom:0;left:0;right:0;background:#eee;padding:10px">
+			<button data-testid="uc-deny-all-button">Deny</button>
+			<button data-testid="uc-accept-all-button">Accept All</button></div>`;
+		root.addEventListener('click', (e) => {
+			const b = e.target.closest('button');
+			if (!b) return;
+			document.body.dataset.choice = b.dataset.testid;
+			root.innerHTML = '';
+		});
+	}, 300);
+</script>
+</body>

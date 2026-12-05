@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cookie Clicker – rules</title>
+<style>
+	:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+	body { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
+	h1 { font-size: 20px; margin: 0 0 4px; }
+	h2 { font-size: 16px; margin: 28px 0 8px; }
+	p.hint { color: GrayText; margin: 0 0 16px; }
+	fieldset { border: 1px solid #8884; border-radius: 6px; padding: 10px 14px; }
+	fieldset label { display: block; margin: 4px 0; }
+	table { border-collapse: collapse; width: 100%; }
+	th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #8883; vertical-align: top; }
+	th { font-weight: 600; white-space: nowrap; }
+	td input[type=text] { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+	td.num { text-align: right; white-space: nowrap; }
+	.empty { color: GrayText; padding: 12px 6px; }
+	.bar { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+	#filter { flex: 1; max-width: 300px; }
+	#status { color: #16a34a; }
+	ul#sites { margin: 4px 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<h1>Cookie Clicker</h1>
+<p class="hint">Teach: click the toolbar icon, then click the button in the cookie banner (works inside iframes). The click is remembered for the banner's site; a <em>generic</em> rule is also used on any other site showing the same banner container.</p>
+
+<h2>Rules</h2>
+<div class="bar">
+	<input id="filter" type="search" placeholder="Filter by host…">
+	<button id="export">Export JSON</button>
+	<button id="import">Import JSON</button>
+	<input id="importFile" type="file" accept="application/json,.json" hidden>
+	<span id="status"></span>
+</div>
+<table>
+	<thead><tr>
+		<th>Host (frame)</th><th>Taught on</th><th>Container</th><th>Selector</th><th>Text</th><th title="Also apply on other sites where the container is present">Generic</th><th>Hits</th><th>Last used</th><th></th>
+	</tr></thead>
+	<tbody id="rules"></tbody>
+</table>
+
+<h2>Fallback for sites without a rule</h2>
+<fieldset>
+	<label><input type="checkbox" id="autoconsent"> Use DuckDuckGo autoconsent (known consent platforms)</label>
+	<label>Action: <select id="autoAction"><option value="optOut">Reject / opt out</option><option value="optIn">Accept / opt in</option></select></label>
+	<label><input type="checkbox" id="heuristics"> Heuristic detection of unknown banners (experimental)</label>
+</fieldset>
+
+<h2>Disabled sites</h2>
+<p class="hint">Nothing runs on these sites (toggle from the toolbar icon's right-click menu).</p>
+<ul id="sites"></ul>
+
+<script type="module" src="options.js"></script>
+</body>
+</html>
