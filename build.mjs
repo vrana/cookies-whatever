@@ -71,9 +71,9 @@ function cookieColor(u, v) {
 	return d > 0.42 ? [160, 98, 40, 255] : [214, 150, 80, 255];
 }
 
-for (const size of [16, 32, 48, 128]) {
+function cookiePng(size) {
 	const S = 4;
-	const buf = png(size, (x, y) => {
+	return png(size, (x, y) => {
 		const acc = [0, 0, 0, 0];
 		for (let sy = 0; sy < S; sy++)
 			for (let sx = 0; sx < S; sx++) {
@@ -83,7 +83,28 @@ for (const size of [16, 32, 48, 128]) {
 		const a = acc[3] / (S * S);
 		return a ? [acc[0] / (acc[3] / 255), acc[1] / (acc[3] / 255), acc[2] / (acc[3] / 255), a].map(Math.round) : [0, 0, 0, 0];
 	});
-	writeFileSync(`${out}/icons/${size}.png`, buf);
 }
+
+for (const size of [16, 32, 48, 128]) writeFileSync(`${out}/icons/${size}.png`, cookiePng(size));
+
+// favicon.ico for cookies.vrana.cz: PNG images inside an ICO container. Committed, because the server has no build step.
+function ico(sizes) {
+	const images = sizes.map(cookiePng);
+	const header = Buffer.alloc(6 + 16 * sizes.length);
+	header.writeUInt16LE(1, 2); // type: icon
+	header.writeUInt16LE(sizes.length, 4);
+	let offset = header.length;
+	sizes.forEach((size, i) => {
+		const e = 6 + 16 * i;
+		header[e] = header[e + 1] = size; // width, height (< 256)
+		header.writeUInt16LE(1, e + 4); // planes
+		header.writeUInt16LE(32, e + 6); // bits per pixel
+		header.writeUInt32LE(images[i].length, e + 8);
+		header.writeUInt32LE(offset, e + 12);
+		offset += images[i].length;
+	});
+	return Buffer.concat([header, ...images]);
+}
+writeFileSync('server/public/favicon.ico', ico([16, 32, 48]));
 
 console.log('Built', out);

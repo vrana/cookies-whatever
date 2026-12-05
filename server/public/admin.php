@@ -63,6 +63,7 @@ function button(string $action, string $id, string $label): string {
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
 <title>Cookies Whatever – admin</title>
+<link rel="icon" href="favicon.ico">
 <style>
 	:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
 	body { margin: 20px; }
