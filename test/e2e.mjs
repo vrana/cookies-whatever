@@ -290,6 +290,22 @@ await test('Escape cancels picking', async () => {
 	assert.equal((await rules()).length, before);
 });
 
+await test('a disabled site clicks nothing', async () => {
+	await patchSettings(sw, { disabledSites: ['layered.test'] });
+	try {
+		await page.goto(url('www.layered', 'layered.html')); // www. and subdomains count as the same site
+		await page.waitForTimeout(2500);
+		assert.equal(await choice(page.mainFrame()), null);
+		await page.goto(url('layered', 'layered.html'));
+		await page.waitForTimeout(2500);
+		assert.equal(await choice(page.mainFrame()), null);
+	} finally {
+		await patchSettings(sw, { disabledSites: [] });
+	}
+	await page.reload();
+	assert.equal(await waitFor(() => choice(page.mainFrame()), 'clicks again once enabled'), 'reject');
+});
+
 await test('re-teaching a site replaces its rule', async () => {
 	await page.goto(url('widget', 'widget.html'));
 	await waitFor(() => choice(page.mainFrame()), 'auto-click'); // existing rule clicks reject
