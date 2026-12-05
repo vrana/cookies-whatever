@@ -4,7 +4,7 @@
 // Reject first: "nesouhlasím" contains "souhlas", "Alle ablehnen" vs. "Alle akzeptieren", etc.
 const REJECT_TEXT = new RegExp(
 	[
-		'reject', 'decline', 'deny', 'refuse', 'disagree', 'do not (?:accept|agree|consent)', "don'?t (?:accept|agree|allow)",
+		'reject', 'decline', 'deny', 'refuse', 'disagree', 'opt[- ]?out', 'do not (?:accept|agree|consent)', "don'?t (?:accept|agree|allow)",
 		'(?:only|strictly) (?:necessary|essential|required)', '(?:necessary|essential|required)(?: cookies)? only', 'continue without',
 		'odmítn', 'odmietn', 'nesouhlas', 'nesúhlas', 'nezbytn', 'nevyhnutn', 'jen nutn', 'pouze nutn', 'bez souhlasu',
 		'ablehn', 'verweiger', 'nur (?:notwendig|erforderlich|essenziell)', 'nicht zustimmen',
@@ -14,7 +14,7 @@ const REJECT_TEXT = new RegExp(
 );
 const ACCEPT_TEXT = new RegExp(
 	[
-		'accept', 'agree', 'allow', 'consent', 'got it', '^ok(?:ay)?\\b', 'i understand', 'understood', 'continue', 'yes',
+		'accept', 'agree', 'allow', 'consent', 'opt[- ]?in\\b', 'got it', '^ok(?:ay)?\\b', 'i understand', 'understood', 'continue', 'yes',
 		'přijm', 'prijm', 'souhlas', 'súhlas', 'povol', 'rozumím', 'rozumiem', 'beru na vědomí',
 		'akzept', 'zustimm', 'einverstanden', 'zulassen', 'erlauben', 'verstanden',
 		'accepter', "j'accepte", 'autoriser', 'aceptar', 'accett', 'akkoord', 'accepteren', 'akceptuj', 'zgadzam', 'zaakceptuj',

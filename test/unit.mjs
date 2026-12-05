@@ -16,8 +16,8 @@ function test(name, fn) {
 
 test('guessAction from button text', () => {
 	const cases = {
-		reject: ['Reject all', 'Decline', 'Deny', 'Only necessary', 'Necessary cookies only', 'Continue without accepting', 'Odmítnout vše', 'Nesouhlasím', 'Pouze nezbytné', 'Alle ablehnen', 'Nur notwendige', 'Tout refuser', 'Rechazar todo', 'Do not consent'],
-		accept: ['Accept all', 'Accept All Cookies', 'I agree', 'Allow all', 'OK', 'Got it!', 'Souhlasím', 'Přijmout vše', 'Rozumím', 'Alle akzeptieren', 'Einverstanden', "J'accepte", 'Aceptar', 'Consent', 'Continue'],
+		reject: ['Reject all', 'Decline', 'Deny', 'Only necessary', 'Necessary cookies only', 'Continue without accepting', 'Odmítnout vše', 'Nesouhlasím', 'Pouze nezbytné', 'Alle ablehnen', 'Nur notwendige', 'Tout refuser', 'Rechazar todo', 'Do not consent', 'Opt out', 'Opt-out', 'Optout'],
+		accept: ['Opt in', 'Opt-in', 'Accept all', 'Accept All Cookies', 'I agree', 'Allow all', 'OK', 'Got it!', 'Souhlasím', 'Přijmout vše', 'Rozumím', 'Alle akzeptieren', 'Einverstanden', "J'accepte", 'Aceptar', 'Consent', 'Continue'],
 		'': ['Settings', 'Nastavení', 'Manage consent', 'Customize', 'More options', 'Einstellungen', 'Close', '×', ''],
 	};
 	for (const [expected, texts] of Object.entries(cases)) {

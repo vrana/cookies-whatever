@@ -119,9 +119,12 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 // ---------- sharing ----------
 
 /** Rules taught before Accept/Reject existed get a guessed action ('' when unsure; options asks the user). */
+/** Guess the action of rules stored without one, and retry unclassified ones (the guesser may have improved). */
 async function migrateActions() {
 	for (const rule of await getRules()) {
-		if (rule.action === undefined) await saveRule({ ...rule, action: guessAction(rule.text, rule.selector || '') });
+		if (rule.action) continue;
+		const action = guessAction(rule.text, rule.selector || '');
+		if (action !== rule.action) await saveRule({ ...rule, action });
 	}
 }
 
