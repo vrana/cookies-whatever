@@ -149,6 +149,7 @@ manifest.browser_specific_settings = {
 		strict_min_version: '140.0',
 		data_collection_permissions: { required: ['none'], optional: ['browsingActivity', 'websiteActivity'] },
 	},
+	gecko_android: { strict_min_version: '142.0' }, // data consent came to Firefox for Android in 142
 };
 writeFileSync(`${ff}/manifest.json`, JSON.stringify(manifest, null, '\t') + '\n');
 

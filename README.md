@@ -20,7 +20,7 @@ npm run build
 
 Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `dist/` folder.
 
-For Firefox (140 or newer), the build also writes `dist-firefox/`: the same code with a Firefox manifest (an event-page background, the add-on id `cookies-whatever@vrana.cz` and data-collection declarations). Load it from `about:debugging` → This Firefox → **Load Temporary Add-on…** (pick `dist-firefox/manifest.json`), or zip its contents for addons.mozilla.org.
+For Firefox (140 or newer), the build also writes `dist-firefox/`: the same code with a Firefox manifest (an event-page background, the add-on id `cookies-whatever@vrana.cz` and data-collection declarations). Load it from `about:debugging` → This Firefox → **Load Temporary Add-on…** (pick `dist-firefox/manifest.json`), or zip its contents for addons.mozilla.org. Check it first with `npx web-ext lint --source-dir dist-firefox`.
 
 ## How rules work
 
