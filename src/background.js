@@ -1,5 +1,6 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
 import { getRules, getSettings, hostMatches, newId, normHost, recordHit, saveRule, setSettings, deleteRules } from './rules.js';
+import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, syncShared } from './share.js';
 
 // ---------- badge ----------
 
@@ -87,6 +88,12 @@ async function disarm(tabId) {
 	await refreshBadge(tabId);
 }
 
+// For tests: upload pending votes and download shared rules now.
+globalThis.ccSync = async () => {
+	await flush();
+	await syncShared({ force: true });
+};
+
 // For tests: arm the active tab without clicking the toolbar icon.
 globalThis.ccArm = async () => {
 	const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -111,7 +118,41 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 
 // ---------- context menu on the toolbar icon ----------
 
+// ---------- sharing ----------
+
+function periodicSync() {
+	getUserId();
+	chrome.alarms.create('sync', { periodInMinutes: 360 });
+	flush().catch((e) => console.warn(e));
+	syncShared();
+}
+
+chrome.runtime.onStartup.addListener(periodicSync);
+chrome.alarms.onAlarm.addListener((alarm) => {
+	if (alarm.name === 'sync') {
+		flush().catch((e) => console.warn(e));
+		syncShared();
+	}
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+	onStorageChanged(changes, area).catch((e) => console.warn(e));
+	if (area === 'sync' && changes.settings) {
+		const [o, n] = [changes.settings.oldValue, changes.settings.newValue];
+		if (n?.useShared && (!o?.useShared || o.serverUrl !== n.serverUrl)) syncShared({ force: true });
+	}
+});
+
+/** Own rules plus qualifying shared rules for a frame on `host`. */
+async function rulesFor(host, settings) {
+	const own = await getRules();
+	const mine = own.filter((r) => hostMatches(r.host, host));
+	const generic = own.filter((r) => r.generic && !hostMatches(r.host, host));
+	const shared = settings.useShared ? applicableShared((await getShared()).rules, host, own, settings.minVotes) : [];
+	return { mine, rules: [...mine, ...generic, ...shared], sharedForHost: shared.filter((r) => hostMatches(r.host, host)) };
+}
+
 chrome.runtime.onInstalled.addListener(() => {
+	periodicSync();
 	chrome.contextMenus.removeAll(() => {
 		chrome.contextMenus.create({ id: 'pick', title: 'Teach: click the cookie button on this page', contexts: ['action'] });
 		chrome.contextMenus.create({ id: 'forget', title: 'Forget rules learned on this site', contexts: ['action'] });
@@ -153,9 +194,10 @@ async function autoconsentInit(msg, sender) {
 	const frameId = sender.frameId;
 	const url = msg.url || sender.url;
 	const frameHost = hostOf(sender.origin && sender.origin !== 'null' ? sender.origin : url);
-	const [settings, rules, armed] = await Promise.all([getSettings(), getRules(), isArmed(tabId)]);
-	const ownRule = rules.some((r) => hostMatches(r.host, frameHost));
-	const enabled = settings.autoconsent && !armed && !ownRule && !isDisabled(settings, sender.tab.url);
+	const [settings, armed] = await Promise.all([getSettings(), isArmed(tabId)]);
+	const { mine, sharedForHost } = await rulesFor(frameHost, settings);
+	const hasRule = mine.length > 0 || sharedForHost.length > 0;
+	const enabled = settings.autoconsent && !armed && !hasRule && !isDisabled(settings, sender.tab.url);
 	let bundle = { autoconsent: [] };
 	if (enabled) {
 		const { compact, full } = await loadAutoconsentRules();
@@ -202,12 +244,19 @@ async function handle(msg, sender) {
 	switch (msg.type) {
 		// --- ours ---
 		case 'cc:state': {
-			const [settings, rules, armed] = await Promise.all([getSettings(), getRules(), isArmed(tabId)]);
+			const [settings, armed] = await Promise.all([getSettings(), isArmed(tabId)]);
 			const disabled = isDisabled(settings, sender.tab.url);
-			const own = rules.filter((r) => hostMatches(r.host, msg.host));
-			const generic = rules.filter((r) => r.generic && !hostMatches(r.host, msg.host));
-			return { armed, disabled, rules: disabled ? [] : [...own, ...generic], ownCount: own.length };
+			const { rules } = await rulesFor(normHost(msg.host), settings);
+			return { armed, disabled, rules: disabled ? [] : rules };
 		}
+		// --- from the options page ---
+		case 'cc:syncNow':
+			await flush();
+			await syncShared({ force: true });
+			return getShared();
+		case 'cc:newUserId':
+			await newUserId();
+			return { userId: await getUserId() };
 		case 'cc:picked': {
 			const rule = {
 				id: newId(),
@@ -253,7 +302,12 @@ async function handle(msg, sender) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-	if (!sender.tab) return false;
+	const fromOptions = sender.url?.startsWith(chrome.runtime.getURL('options.html'));
+	if (fromOptions && (msg.type === 'cc:syncNow' || msg.type === 'cc:newUserId')) {
+		handle(msg, sender).then(sendResponse, (e) => sendResponse({ error: String(e.message || e) }));
+		return true;
+	}
+	if (!sender.tab || fromOptions) return false;
 	if (msg.type?.startsWith('cc:')) {
 		handle(msg, sender).then(sendResponse, (e) => sendResponse({ error: String(e) }));
 		return true;

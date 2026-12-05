@@ -2,6 +2,7 @@
 // Hostnames *.test are mapped to 127.0.0.1, so shop.test and widget.test are distinct (cross-origin) sites.
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -21,21 +22,66 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 const url = (host, path) => `http://${host}.test:${port}/${path}`;
 
+// ---------- shared-rules server (optional) ----------
+// Runs when CW_DB_USER is set: server/test.php against CW_DB_NAME (default vr_cookies_test), then php -S on server/public.
+const dbEnv = process.env.CW_DB_USER ? { CW_DB_NAME: 'vr_cookies_test', CW_IP_SECRET: 'test', ...process.env } : null;
+const ADMIN_PASSWORD = 'test';
+let php = null;
+let apiUrl = 'http://127.0.0.1:1/api.php'; // unreachable: sharing silently queues
+if (dbEnv) {
+	console.log('server tests (php server/test.php):');
+	const r = spawnSync('php', [join(root, 'server', 'test.php')], { env: dbEnv, encoding: 'utf8' });
+	process.stdout.write(r.stdout.replace(/^/gm, '  ') + r.stderr);
+	if (r.status !== 0) process.exit(1);
+	const phpPort = await freePort();
+	php = spawn('php', ['-S', `127.0.0.1:${phpPort}`, '-t', join(root, 'server', 'public')], {
+		env: { ...dbEnv, CW_ADMIN_HASH: '$2y$12$Z.5h68IZ8eXyr2o7ntvrwO3mk3Q7eNArMy6Iid5RvURpnUDHOlw4W' }, // password_hash('test')
+		stdio: 'ignore',
+	});
+	apiUrl = `http://127.0.0.1:${phpPort}/api.php`;
+	for (let i = 0; i < 50 && !(await fetch(apiUrl + '?action=rules').catch(() => null)); i++) await new Promise((r) => setTimeout(r, 100));
+	console.log('\nextension tests:');
+} else {
+	console.log('CW_DB_USER not set: skipping server and sharing tests.\n');
+}
+
+function freePort() {
+	return new Promise((res) => {
+		const s = createServer().listen(0, '127.0.0.1', () => {
+			const { port } = s.address();
+			s.close(() => res(port));
+		});
+	});
+}
+
 // Browser: BROWSER=msedge (default), chrome, chromium (Playwright's own); or BROWSER_PATH=<executable>.
 // Branded Chrome/Edge ignore --load-extension unless the DisableLoadExtensionCommandLineSwitch feature is turned off.
+// The production server is unresolvable, so tests can never talk to it.
 const browser = process.env.BROWSER || 'msedge';
-const userDataDir = mkdtempSync(join(tmpdir(), 'cc-e2e-'));
-const context = await chromium.launchPersistentContext(userDataDir, {
-	...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : browser === 'chromium' ? {} : { channel: browser }),
-	headless: !process.env.HEADED,
-	ignoreDefaultArgs: ['--disable-extensions'],
-	args: [
-		`--disable-extensions-except=${dist}`,
-		`--load-extension=${dist}`,
-		'--disable-features=DisableLoadExtensionCommandLineSwitch',
-		'--host-resolver-rules=MAP *.test 127.0.0.1',
-	],
-});
+const userDataDirs = [];
+async function launch() {
+	const userDataDir = mkdtempSync(join(tmpdir(), 'cc-e2e-'));
+	userDataDirs.push(userDataDir);
+	const context = await chromium.launchPersistentContext(userDataDir, {
+		...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : browser === 'chromium' ? {} : { channel: browser }),
+		headless: !process.env.HEADED,
+		ignoreDefaultArgs: ['--disable-extensions'],
+		args: [
+			`--disable-extensions-except=${dist}`,
+			`--load-extension=${dist}`,
+			'--disable-features=DisableLoadExtensionCommandLineSwitch',
+			'--host-resolver-rules=MAP *.test 127.0.0.1, MAP cookies.vrana.cz ~NOTFOUND',
+		],
+	});
+	const sw = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => {
+		console.error(`Extension did not load in ${browser}; this browser probably ignores --load-extension. Try BROWSER=msedge or BROWSER=chromium.`);
+		process.exit(2);
+	}));
+	// Deterministic: only our rules (no autoconsent), local server.
+	await sw.evaluate((serverUrl) => chrome.storage.sync.set({ settings: { autoconsent: false, serverUrl } }), apiUrl);
+	const page = context.pages()[0] || (await context.newPage());
+	return { context, sw, page };
+}
 
 let failures = 0;
 async function test(name, fn) {
@@ -48,13 +94,9 @@ async function test(name, fn) {
 	}
 }
 
-const sw = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => {
-	console.error(`Extension did not load in ${browser}; this browser probably ignores --load-extension. Try BROWSER=msedge or BROWSER=chromium.`);
-	process.exit(2);
-}));
+const { context, sw, page } = await launch();
 const swLogs = [];
 sw.on?.('console', (m) => swLogs.push(m.text()));
-const page = context.pages()[0] || (await context.newPage());
 
 const rules = () => sw.evaluate(async () => Object.entries(await chrome.storage.sync.get(null)).filter(([k]) => k.startsWith('r:')).map(([, v]) => v));
 const arm = () => sw.evaluate(() => globalThis.ccArm());
@@ -69,9 +111,12 @@ async function waitFor(fn, what, timeout = 5000) {
 	}
 }
 const choice = (frame) => frame.locator('body').getAttribute('data-choice');
-
-// Deterministic: only our rules, no autoconsent.
-await sw.evaluate(() => chrome.storage.sync.set({ settings: { autoconsent: false } }));
+async function patchSettings(worker, patch) {
+	await worker.evaluate(async (patch) => {
+		const { settings } = await chrome.storage.sync.get('settings');
+		await chrome.storage.sync.set({ settings: { ...settings, ...patch } });
+	}, patch);
+}
 
 await test('teach a button inside a cross-origin iframe', async () => {
 	await page.goto(url('shop', 'shop.html'));
@@ -167,17 +212,108 @@ await test('re-teaching a site replaces its rule', async () => {
 });
 
 await test('autoconsent fallback initializes without errors', async () => {
-	await sw.evaluate(() => chrome.storage.sync.set({ settings: { autoconsent: true } }));
+	await patchSettings(sw, { autoconsent: true });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	await page.goto(url('nocmp', 'plain.html'));
 	await page.waitForTimeout(1500);
 	assert.deepEqual(errors, []);
 	assert.ok(!swLogs.some((l) => /error/i.test(l)), swLogs.join('\n'));
+	await patchSettings(sw, { autoconsent: false });
 });
+
+// ---------- sharing (needs the PHP server) ----------
+
+async function sharedRules() {
+	return (await (await fetch(apiUrl + '?action=rules', { cache: 'no-store' })).json()).rules;
+}
+async function post(action, body) {
+	const res = await fetch(`${apiUrl}?action=${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+	const text = await res.text();
+	assert.equal(res.status, 200, text);
+	return JSON.parse(text);
+}
+const adminUrl = () => apiUrl.replace('api.php', 'admin.php');
+async function adminPost(cookie, fields, site = 'same-origin') {
+	return fetch(adminUrl(), {
+		method: 'POST',
+		redirect: 'manual',
+		headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, ...(site ? { 'sec-fetch-site': site } : {}) },
+		body: new URLSearchParams(fields),
+	});
+}
+
+if (php) {
+	let ownRule;
+	let other;
+
+	await test('taught rules are uploaded as votes; replaced rules are withdrawn', async () => {
+		ownRule = await waitFor(async () => (await rules()).find((r) => r.host === 'widget.test' && r.shared), 'rule marked shared', 10000);
+		const shared = await sharedRules();
+		const widget = shared.filter((r) => r.host === 'widget.test');
+		assert.equal(widget.length, 1, 'the replaced "Reject all" rule was unvoted');
+		assert.equal(widget[0].text, 'Accept all');
+		assert.equal(widget[0].votes, 1);
+		assert.ok(shared.some((r) => r.host === 'shadow.test'), 'shadow rule uploaded');
+		assert.equal(await sw.evaluate(async () => (await chrome.storage.local.get('pending')).pending?.length || 0), 0, 'queue empty');
+	});
+
+	await test('a shared rule applies once it has enough votes', async () => {
+		const { host, container, hosts, selector, text, generic } = ownRule;
+		for (const user of ['b'.repeat(32), 'c'.repeat(32)]) await post('vote', { user, rule: { host, container, hosts, selector, text, generic } });
+		other = await launch();
+		await patchSettings(other.sw, { minVotes: 3 });
+		await other.sw.evaluate(() => globalThis.ccSync());
+		await other.page.goto(url('shop', 'shop.html'));
+		const frame = await waitFor(() => other.page.frame({ url: /widget\.html/ }), 'iframe');
+		await waitFor(() => choice(frame), 'auto-click by shared rule');
+		assert.equal(await choice(frame), 'accept');
+		const stats = await other.sw.evaluate(async () => (await chrome.storage.local.get('stats')).stats);
+		assert.ok(Object.keys(stats).some((k) => k.startsWith('s:')), 'hit recorded under s:<key>');
+	});
+
+	await test('not applied below the threshold', async () => {
+		await patchSettings(other.sw, { minVotes: 4 });
+		await other.page.reload();
+		await other.page.waitForTimeout(2000);
+		assert.equal(await choice(other.page.frame({ url: /widget\.html/ })), null);
+	});
+
+	await test('deleting an own rule withdraws the vote', async () => {
+		await sw.evaluate((id) => chrome.storage.sync.remove('r:' + id), ownRule.id);
+		await waitFor(async () => (await sharedRules()).find((r) => r.host === 'widget.test')?.votes === 2, 'votes to drop to 2', 10000);
+	});
+
+	await test('admin: cross-site POST refused, login, block rule and user', async () => {
+		assert.equal((await adminPost('', { password: ADMIN_PASSWORD }, 'cross-site')).status, 403, 'cross-site');
+		assert.equal((await adminPost('', { password: ADMIN_PASSWORD }, null)).status, 403, 'no Sec-Fetch-Site');
+		const login = await adminPost('', { password: ADMIN_PASSWORD });
+		assert.equal(login.status, 303);
+		const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+		const html = await (await fetch(adminUrl() + '?host=widget.test', { headers: { cookie } })).text();
+		const id = html.match(/name="action" value="block_rule"><input type="hidden" name="id" value="(\d+)"/)?.[1];
+		assert.ok(id, 'rule listed in admin');
+		assert.equal((await adminPost(cookie, { action: 'block_rule', id })).status, 303);
+		assert.equal((await sharedRules()).some((r) => r.host === 'widget.test'), false, 'blocked rule not exported');
+		// Applied rule disappears for other users after sync.
+		await patchSettings(other.sw, { minVotes: 1 });
+		await other.sw.evaluate(() => globalThis.ccSync());
+		await other.page.reload();
+		await other.page.waitForTimeout(2000);
+		assert.equal(await choice(other.page.frame({ url: /widget\.html/ })), null, 'blocked rule not applied');
+		// Blocking a user hides all their votes.
+		const user = await sw.evaluate(async () => (await chrome.storage.sync.get('userId')).userId);
+		assert.ok((await sharedRules()).some((r) => r.host === 'shadow.test'));
+		assert.equal((await adminPost(cookie, { action: 'block_user', id: user })).status, 303);
+		assert.equal((await sharedRules()).some((r) => r.host === 'shadow.test'), false, 'blocked user votes ignored');
+	});
+
+	await other?.context.close();
+}
 
 await context.close();
 server.close();
-rmSync(userDataDir, { recursive: true, force: true });
+php?.kill();
+for (const dir of userDataDirs) rmSync(dir, { recursive: true, force: true });
 console.log(failures ? `\n${failures} test(s) failed` : '\nAll tests passed');
 process.exit(failures ? 1 : 0);

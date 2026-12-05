@@ -1,0 +1,157 @@
+<?php
+declare(strict_types=1);
+
+// CLI test of the server logic against a real MariaDB/MySQL test database.
+//   CW_DB_NAME=vr_cookies_test CW_DB_USER=... CW_DB_PASS=... php server/test.php
+// The database name must end with _test: all tables are dropped and recreated.
+
+if (PHP_SAPI !== 'cli') {
+	exit;
+}
+require __DIR__ . '/lib.php';
+
+$name = config()['db_name'];
+if (!str_ends_with($name, '_test')) {
+	fwrite(STDERR, "Refusing to run against '$name': set CW_DB_NAME to a database ending with _test.\n");
+	exit(2);
+}
+
+resetDb();
+
+$failures = 0;
+function check(string $name, callable $fn): void {
+	global $failures;
+	try {
+		$fn();
+		echo "ok   $name\n";
+	} catch (Throwable $e) {
+		$failures++;
+		echo "FAIL $name\n     " . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ")\n";
+	}
+}
+function eq(mixed $expected, mixed $actual, string $what = ''): void {
+	if ($expected !== $actual) {
+		throw new Exception("$what: expected " . var_export($expected, true) . ', got ' . var_export($actual, true));
+	}
+}
+function throwsApi(callable $fn, string $what): void {
+	try {
+		$fn();
+	} catch (ApiError) {
+		return;
+	}
+	throw new Exception("$what: expected ApiError");
+}
+function resetDb(): void {
+	q('SET FOREIGN_KEY_CHECKS = 0');
+	foreach (['votes', 'rules', 'users', 'rate'] as $t) {
+		q("DROP TABLE IF EXISTS $t");
+	}
+	q('SET FOREIGN_KEY_CHECKS = 1');
+	foreach (array_filter(array_map('trim', explode(';', preg_replace('~--\s.*$~m', '', file_get_contents(__DIR__ . '/schema.sql'))))) as $sql) {
+		q($sql);
+	}
+}
+function uid(int $n): string {
+	return str_pad(dechex($n), 32, '0', STR_PAD_LEFT);
+}
+function byKey(string $key): ?array {
+	foreach (exportRules() as $r) {
+		if ($r['key'] === $key) {
+			return $r;
+		}
+	}
+	return null;
+}
+
+$widget = ['host' => 'widget.test', 'container' => '#cookie-consent', 'hosts' => [], 'selector' => 'div.actions > button:nth-of-type(3)', 'text' => 'Reject all', 'generic' => true];
+$ip = ipHash('192.0.2.1');
+
+check('rule key matches the JS implementation (src/share.js)', function () {
+	eq('a5648ca56d370dc07ea22a61c79eb2a452200d6086c99f008f6d96453f7771de', ruleKey('widget.test', '#cookie-consent', [], 'div.actions > button:nth-of-type(3)', 'ignored'), 'plain');
+	eq('1b009604d1dbf6a5fec1d6ce4b2e9bd356889eaada6603361d0edde7a12656c6', ruleKey('shop.test', null, ['#usercentrics-root'], null, "Přijmout vše \u{2028} \"/\\ </x>\t\u{1}"), 'unicode');
+});
+
+check('validation', function () use ($widget, $ip) {
+	throwsApi(fn() => checkUserId('XYZ'), 'bad user');
+	throwsApi(fn() => vote(uid(1), ['host' => 'bad host!'] + $widget, $ip), 'bad host');
+	throwsApi(fn() => vote(uid(1), ['selector' => null, 'text' => ''] + $widget, $ip), 'no selector or text');
+	throwsApi(fn() => vote(uid(1), ['hosts' => ['a', 'b', 'c', 'd', 'e', 'f']] + $widget, $ip), 'too many hosts');
+	throwsApi(fn() => vote(uid(1), ['selector' => str_repeat('a', 1001)] + $widget, $ip), 'long selector');
+	eq('example.com', normalizeRule(['host' => 'WWW.Example.com'] + $widget)[0], 'host normalized');
+});
+
+check('generic flag requires a consent-like anchor and a selector', function () use ($widget) {
+	eq(true, normalizeRule($widget)[5], 'cookie container');
+	eq(false, normalizeRule(['container' => 'div.modal'] + $widget)[5], 'non-consent container');
+	eq(true, normalizeRule(['container' => null, 'hosts' => ['#usercentrics-root']] + $widget)[5], 'shadow host anchor');
+	eq(false, normalizeRule(['selector' => null] + $widget)[5], 'text-only rule');
+});
+
+check('votes are distinct users; re-voting does not double count', function () use ($widget, $ip) {
+	$key = vote(uid(1), $widget, $ip);
+	eq($key, vote(uid(1), $widget, $ip), 'same key');
+	eq(1, byKey($key)['votes'], 'one user');
+	vote(uid(2), ['text' => 'Odmítnout vše'] + $widget, $ip);
+	vote(uid(3), ['text' => 'Odmítnout vše'] + $widget, $ip);
+	$r = byKey($key);
+	eq(3, $r['votes'], 'three users');
+	eq('Odmítnout vše', $r['text'], 'most common text');
+	eq(true, $r['generic'], 'generic');
+	eq('widget.test', $r['host'], 'host');
+	eq([], $r['hosts'], 'hosts decoded');
+});
+
+check('genericVotes add up across hosts with the same banner', function () use ($widget, $ip) {
+	$other = vote(uid(4), ['host' => 'other.test'] + $widget, $ip);
+	$r = byKey($other);
+	eq(1, $r['votes'], 'votes on other.test');
+	eq(4, $r['genericVotes'], 'generic votes across hosts');
+	$plain = vote(uid(4), ['host' => 'plain.test', 'container' => 'div.bar', 'generic' => true] + $widget, $ip);
+	eq(false, byKey($plain)['generic'], 'non-consent anchor never generic');
+	eq(false, array_key_exists('genericVotes', byKey($plain)), 'no genericVotes on non-generic');
+});
+
+check('unvote removes the vote; rules without votes disappear', function () use ($widget, $ip) {
+	$key = vote(uid(5), ['host' => 'solo.test'] + $widget, $ip);
+	eq(1, byKey($key)['votes'], 'before');
+	unvote(uid(5), $key, $ip);
+	eq(null, byKey($key), 'after');
+	throwsApi(fn() => unvote(uid(5), 'nope', $ip), 'bad key');
+});
+
+check('blocking a rule hides it', function () use ($widget) {
+	$key = ruleKey('widget.test', '#cookie-consent', [], $widget['selector'], '');
+	q('UPDATE rules SET blocked = 1 WHERE rule_key = ?', [$key]);
+	eq(null, byKey($key), 'blocked rule');
+	eq(1, byKey(ruleKey('other.test', '#cookie-consent', [], $widget['selector'], ''))['genericVotes'], 'blocked rule no longer counts for generic');
+	q('UPDATE rules SET blocked = 0 WHERE rule_key = ?', [$key]);
+	eq(3, byKey($key)['votes'], 'unblocked');
+});
+
+check('blocking a user ignores all their votes', function () use ($widget) {
+	q('UPDATE users SET blocked = 1 WHERE id = ?', [uid(4)]);
+	eq(null, byKey(ruleKey('other.test', '#cookie-consent', [], $widget['selector'], '')), 'only voter blocked');
+	eq(3, byKey(ruleKey('widget.test', '#cookie-consent', [], $widget['selector'], ''))['genericVotes'], 'generic count without blocked user');
+	q('UPDATE users SET blocked = 0 WHERE id = ?', [uid(4)]);
+});
+
+check('rate limits', function () use ($widget) {
+	$ip = ipHash('198.51.100.7');
+	for ($i = 0; $i < LIMIT_NEW_USERS_PER_IP; $i++) {
+		vote(uid(1000 + $i), $widget, $ip);
+	}
+	throwsApi(fn() => vote(uid(2000), $widget, $ip), 'new users per IP');
+	vote(uid(1000), ['host' => 'again.test'] + $widget, $ip); // existing user from the same IP is fine
+	eq(LIMIT_NEW_USERS_PER_IP, (int) q('SELECT n FROM rate WHERE ip_hash = ? AND kind = ?', [$ip, 'user'])->fetchColumn(), 'counter');
+	$ip2 = ipHash('198.51.100.8');
+	for ($i = 0; $i < LIMIT_VOTES_PER_USER; $i++) {
+		vote(uid(3000), ['host' => "h$i.test"] + $widget, $ip2);
+	}
+	throwsApi(fn() => vote(uid(3000), ['host' => 'over.test'] + $widget, $ip2), 'votes per user per day');
+	eq(false, (bool) q('SELECT 1 FROM rate WHERE ip_hash LIKE ?', ['198.%'])->fetchColumn(), 'no raw IPs stored');
+});
+
+resetDb(); // leave an empty schema for the e2e test
+echo $failures ? "\n$failures test(s) failed\n" : "\nAll server tests passed\n";
+exit($failures ? 1 : 0);

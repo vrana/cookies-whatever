@@ -11,6 +11,9 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
   - `test/e2e.mjs` defaults to **Edge** (`BROWSER=msedge`) because branded Chrome ignores `--load-extension`. Other options are `BROWSER=chromium` (Playwright's Chromium) and `BROWSER_PATH=<exe>`. `HEADED=1` shows the browser window.
   - The test serves `test/fixtures/` on a random port and maps `*.test` to 127.0.0.1 with `--host-resolver-rules`. That makes `shop.test` and `widget.test` different sites. Rules are keyed by hostname and ignore the port, so fixtures need distinct hostnames, not distinct ports.
   - The test can't click the toolbar icon. It starts teaching by calling `globalThis.ccArm()` in the service worker, a hook defined in `background.js`.
+  - The server and sharing tests run only when `CW_DB_USER` is set; `CW_DB_PASS` is also read, and `CW_DB_NAME` must end in `_test`. The run first does `php server/test.php`, which drops and recreates the tables, then starts `php -S` on `server/public/`. Test browsers map `cookies.vrana.cz` to `~NOTFOUND`, and `launch()` points `serverUrl` at the local server.
+  - `globalThis.ccSync()` in the service worker flushes queued votes and downloads the shared rules.
+- `php server/test.php` runs the server tests on their own, using the same env vars.
 - There is no linter or formatter config. The code uses tabs and single quotes.
 
 ## Architecture
@@ -44,6 +47,20 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 - `optOut` uses `filterCompactRules`; `optIn` uses the full `rules.json`.
 - Eval rules run as `evalSnippets[snippetId]` in the MAIN world through `chrome.scripting.executeScript`. `node_modules/@duckduckgo/autoconsent/dist/addon-mv3/` contains the upstream reference implementation of this protocol.
 
+**Shared rules** (`src/share.js`, `server/`).
+- **Rule identity.** A rule is identified by `ruleKey`: sha256 of `JSON.stringify([host, container||'', hosts, selector||'', selector ? '' : text])`. PHP `ruleKey()` in `server/lib.php` must produce the same hash; its `json_encode` flags are chosen for that, and `server/test.php` checks fixed test vectors. Change both together.
+- **Uploading.** Uploads are driven entirely by `chrome.storage.onChanged` on `r:*` keys (`onStorageChanged`), not by the code paths that teach, delete or edit rules:
+  - a new or changed rule is voted for
+  - when a rule marked `shared` is removed or its key changes, the old key is unvoted.
+  - Ops are queued in `chrome.storage.local` under `pending`. A vote and an unvote for the same key that are both still queued cancel out. After a successful vote the rule gets `shared: true`; that write changes nothing in the key, so it does not trigger another vote.
+- **Downloading.** The whole list is fetched (an `alarms` sync every 6 h, plus "Sync now") into `chrome.storage.local` under `shared`.
+- **Merging.** `rulesFor()` in the background merges the user's own rules with `applicableShared()`:
+  - a shared rule for the frame's host applies when `votes ≥ minVotes` and the user has no own rule for that host
+  - a shared generic rule applies when `genericVotes ≥ minVotes` and the user has no own rule with the same anchor.
+  - Shared rules get the id `s:<key>`. A qualifying shared rule also disables autoconsent in that frame.
+- **Server side.** The server forces `generic` to false unless the anchor matches `BANNER_WORDS`; the PHP copy of that list must stay in sync with `src/selector.js`. Blocked rules and votes from blocked users are excluded in `exportRules()`.
+- **Messages from the options page.** `cc:syncNow` and `cc:newUserId` are accepted only from `options.html`, which has no content-script frame.
+
 ## Repo conventions
 
-- `dist/` and `node_modules/` are gitignored.
+- `dist/`, `node_modules/` and `server/config.php` are gitignored.

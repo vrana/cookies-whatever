@@ -1,4 +1,5 @@
 import { deleteRules, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
+import { getShared, getUserId } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,7 +25,7 @@ async function renderRules() {
 	const tbody = $('rules');
 	tbody.replaceChildren();
 	if (!shown.length) {
-		tbody.append(el('tr', {}, el('td', { colSpan: 9, className: 'empty', textContent: rules.length ? 'No match.' : 'No rules yet.' })));
+		tbody.append(el('tr', {}, el('td', { colSpan: 10, className: 'empty', textContent: rules.length ? 'No match.' : 'No rules yet.' })));
 		return;
 	}
 	for (const r of shown) {
@@ -60,6 +61,10 @@ async function renderRules() {
 				edit('selector'),
 				edit('text'),
 				el('td', { title: hosts }, generic),
+				el('td', {
+					textContent: r.shared ? '✓' : '',
+					title: r.shared ? 'Uploaded as your vote' : 'Not uploaded (sharing off, private host, or pending)',
+				}),
 				el('td', { className: 'num', textContent: s.hits || 0 }),
 				el('td', { className: 'num', textContent: fmtDate(s.lastUsed) }),
 				el('td', {}, del),
@@ -73,6 +78,11 @@ async function renderSettings() {
 	$('autoconsent').checked = s.autoconsent;
 	$('autoAction').value = s.autoAction;
 	$('heuristics').checked = s.heuristics;
+	$('share').checked = s.share;
+	$('useShared').checked = s.useShared;
+	$('minVotes').value = s.minVotes;
+	$('serverUrl').value = s.serverUrl;
+	$('userId').textContent = await getUserId();
 	const ul = $('sites');
 	ul.replaceChildren();
 	if (!s.disabledSites.length) ul.append(el('li', { className: 'empty', textContent: 'None.' }));
@@ -90,6 +100,87 @@ $('autoconsent').addEventListener('change', (e) => setSettings({ autoconsent: e.
 $('autoAction').addEventListener('change', (e) => setSettings({ autoAction: e.target.value }).then(() => status('Saved')));
 $('heuristics').addEventListener('change', (e) => setSettings({ heuristics: e.target.checked }).then(() => status('Saved')));
 $('filter').addEventListener('input', renderRules);
+$('share').addEventListener('change', (e) => setSettings({ share: e.target.checked }).then(() => status('Saved')));
+$('useShared').addEventListener('change', (e) => setSettings({ useShared: e.target.checked }).then(() => status('Saved')));
+$('minVotes').addEventListener('change', (e) => {
+	const n = Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1));
+	e.target.value = n;
+	setSettings({ minVotes: n }).then(() => status('Saved'));
+});
+$('serverUrl').addEventListener('change', (e) => {
+	try {
+		const url = new URL(e.target.value.trim());
+		if (!/^https?:$/.test(url.protocol)) throw new Error();
+		setSettings({ serverUrl: url.href }).then(() => status('Saved'));
+	} catch {
+		alert('Invalid URL');
+	}
+});
+$('sharedFilter').addEventListener('input', renderShared);
+
+async function message(type) {
+	const res = await chrome.runtime.sendMessage({ type });
+	if (res?.error) throw new Error(res.error);
+	return res;
+}
+
+$('syncNow').addEventListener('click', async () => {
+	$('syncNow').disabled = true;
+	try {
+		await message('cc:syncNow');
+	} catch (err) {
+		alert('Sync failed: ' + err.message);
+	}
+	$('syncNow').disabled = false;
+});
+
+$('newId').addEventListener('click', async () => {
+	if (!confirm('Withdraw your votes, switch to a new random ID and vote again under it?')) return;
+	$('newId').disabled = true;
+	try {
+		await message('cc:newUserId');
+		status('New ID');
+	} catch (err) {
+		alert(err.message);
+	}
+	$('newId').disabled = false;
+	renderSettings();
+});
+
+async function renderShared() {
+	const [{ rules = [], fetched, error, tried }, settings] = await Promise.all([getShared(), getSettings()]);
+	const applies = (r) => r.votes >= settings.minVotes || (r.generic && (r.genericVotes || 0) >= settings.minVotes);
+	let info = 'Shared rules are off.';
+	if (settings.useShared) {
+		info = fetched
+			? `Last sync ${fmtDate(fetched)}: ${rules.length} shared rules, ${rules.filter(applies).length} applied at your threshold.`
+			: 'Not synced yet.';
+		if (error) info += ` Last attempt ${fmtDate(tried)} failed: ${error}`;
+	}
+	$('syncInfo').textContent = info;
+	const q = $('sharedFilter').value.trim().toLowerCase();
+	const shown = rules.filter((r) => !q || r.host.includes(q)).sort((a, b) => b.votes - a.votes || a.host.localeCompare(b.host));
+	$('sharedCount').textContent = q ? `${shown.length} of ${rules.length}` : '';
+	const tbody = $('shared');
+	tbody.replaceChildren();
+	if (!shown.length) tbody.append(el('tr', {}, el('td', { colSpan: 7, className: 'empty', textContent: 'No shared rules.' })));
+	for (const r of shown.slice(0, 500)) {
+		const shadow = r.hosts?.length ? ` (shadow: ${r.hosts.join(' » ')})` : '';
+		tbody.append(
+			el(
+				'tr',
+				{},
+				el('td', { textContent: r.host }),
+				el('td', {}, el('code', { textContent: (r.container || '') + shadow })),
+				el('td', {}, el('code', { textContent: r.selector || '' })),
+				el('td', { textContent: r.text }),
+				el('td', { textContent: r.generic ? `yes (${r.genericVotes} across sites)` : '' }),
+				el('td', { className: 'num', textContent: r.votes }),
+				el('td', { textContent: applies(r) ? '✓' : '' }),
+			),
+		);
+	}
+}
 
 $('export').addEventListener('click', async () => {
 	const blob = new Blob([JSON.stringify(await exportData(), null, '\t')], { type: 'application/json' });
@@ -115,7 +206,9 @@ $('importFile').addEventListener('change', async (e) => {
 chrome.storage.onChanged.addListener(() => {
 	renderRules();
 	renderSettings();
+	renderShared();
 });
 
 renderRules();
 renderSettings();
+renderShared();

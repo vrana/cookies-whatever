@@ -37,9 +37,37 @@
 </div>
 <table>
 	<thead><tr>
-		<th>Host (frame)</th><th>Taught on</th><th>Container</th><th>Selector</th><th>Text</th><th title="Also apply on other sites where the container is present">Generic</th><th>Hits</th><th>Last used</th><th></th>
+		<th>Host (frame)</th><th>Taught on</th><th>Container</th><th>Selector</th><th>Text</th><th title="Also apply on other sites where the container is present">Generic</th><th title="Uploaded as your vote">Shared</th><th>Hits</th><th>Last used</th><th></th>
 	</tr></thead>
 	<tbody id="rules"></tbody>
+</table>
+
+<h2>Sharing</h2>
+<fieldset>
+	<label><input type="checkbox" id="share"> Share the rules I teach</label>
+	<p class="hint">Each rule you teach counts as one vote. What is sent: the host of the frame showing the banner (for example <code>widget.packeta.com</code>), the banner and button selectors, the button text, whether the rule is generic, and a random ID (below). Not sent: page URLs, the site you were on, your history or anything else. Hosts that look private (intranets, IP addresses, localhost) are never sent.</p>
+	<label><input type="checkbox" id="useShared"> Use rules shared by others</label>
+	<label>Apply a shared rule once at least <input type="number" id="minVotes" min="1" max="50" style="width:4em"> different users taught it.</label>
+	<p class="hint">The whole list is downloaded every few hours, so the server never learns which sites you visit. Your own rules always win over shared ones.</p>
+	<div class="bar">
+		<span>Your random ID: <code id="userId"></code></span>
+		<button id="newId" title="Withdraw your votes, switch to a new random ID and vote again">New ID</button>
+	</div>
+	<div class="bar">
+		<span id="syncInfo"></span>
+		<button id="syncNow">Sync now</button>
+	</div>
+	<details>
+		<summary>Server</summary>
+		<label>API URL: <input type="url" id="serverUrl" size="50"></label>
+	</details>
+</fieldset>
+
+<h2>Shared rules</h2>
+<div class="bar"><input id="sharedFilter" type="search" placeholder="Filter by host…"> <span id="sharedCount"></span></div>
+<table>
+	<thead><tr><th>Host (frame)</th><th>Container</th><th>Selector</th><th>Text</th><th>Generic</th><th>Votes</th><th>Applied</th></tr></thead>
+	<tbody id="shared"></tbody>
 </table>
 
 <h2>Fallback for sites without a rule</h2>

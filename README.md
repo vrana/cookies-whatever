@@ -34,6 +34,29 @@ After a page loads, rules are retried on DOM changes for up to 20 s after the `l
 
 Rules are stored in `chrome.storage.sync`, so they follow your Chrome profile. Hit counts are stored locally.
 
+## Shared rules
+
+Rules are shared between users through a small PHP/MariaDB server (`server/`, running at `cookies.vrana.cz`).
+
+- **Votes.** Every rule you teach is uploaded as your vote. A rule's vote count is the number of different users who taught the same button: same frame host, banner container and selector. Deleting or re-teaching a rule withdraws your vote. For a generic rule, votes from all sites with the same banner and button add up.
+- **Applying.** Options → *Apply a shared rule once at least N different users taught it* (default 2). Your own rules always win over shared ones.
+- **Privacy.**
+  - Users are random 128-bit IDs, stored in `chrome.storage.sync`, so your devices count as one user.
+  - An upload contains only the frame host, the container and button selectors, the button text, the generic flag and the ID. The page URL and the top-level site are never sent.
+  - Hosts that look private (IP addresses, `localhost`, single-label names, `.local`, `.lan`, `.internal`, …) are never uploaded.
+  - The rule list is downloaded as a whole every 6 hours and on "Sync now", so the server never learns which sites you visit.
+  - The server stores dates only, never times. It keeps IP addresses only as a keyed hash for one day, for rate limiting.
+- **Admin.** `admin.php` lists rules with their votes and voters. From there you can block a single rule, or block a user, which ignores all of their votes.
+
+### Server deployment
+
+1. Point the document root of `cookies.vrana.cz` at `server/public/`. `lib.php` and `config.php` stay one level up, outside the web root.
+2. Create the database `vr_cookies` and import `server/schema.sql`.
+3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) and a random `ip_secret`.
+4. Requires PHP 8.1+ with `pdo_mysql`.
+
+The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Site: same-origin`, and the session cookie is `SameSite=Strict`. The web server's own access logs on vrana.cz are outside this code.
+
 ## UI
 
 - **Toolbar icon**: start or cancel teaching. **Esc** also cancels. The badge shows `PICK` while teaching, `OK` when a rule is saved, `✓` when something was handled on this page, `off` when the site is disabled, and `×` when the page can't be scripted.
@@ -50,10 +73,14 @@ This builds `dist/` and runs `test/e2e.mjs`. The test starts a local server with
 
 Branded Chrome ignores `--load-extension`, so the test defaults to **Edge** (`BROWSER=msedge`). Use `BROWSER=chromium` for Playwright's Chromium (`npx playwright install chromium`), or `BROWSER_PATH=…` for any other binary.
 
+The server and sharing tests run only when `CW_DB_USER` is set. They also read `CW_DB_PASS`, `CW_DB_HOST` and `CW_DB_NAME`, where the database name must end in `_test` and defaults to `vr_cookies_test`. The run starts with `php server/test.php`, which recreates the tables. The extension tests then use `php -S` serving `server/public/`. Test browsers resolve `cookies.vrana.cz` to nothing, so they can never reach production.
+
 Files:
 
 - `src/content.js` – runs in every frame: the picker, rule replay, and the autoconsent client.
 - `src/background.js` – teaching state, badge, context menu, and the autoconsent backend (rule bundle, main-world eval).
 - `src/selector.js` – turns a clicked element into a rule and resolves a rule back to an element.
 - `src/rules.js` – storage, host matching, import and export.
+- `src/share.js` – random ID, the vote/unvote upload queue, downloading shared rules, and merging them into replay.
+- `server/` – the PHP API (`public/api.php`), admin (`public/admin.php`), logic (`lib.php`), schema and CLI test.
 - `src/options.*` – the options page.

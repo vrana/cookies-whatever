@@ -6,6 +6,10 @@ export const DEFAULT_SETTINGS = {
 	autoAction: 'optOut', // 'optOut' | 'optIn'
 	heuristics: false, // autoconsent heuristic detection of unknown banners
 	disabledSites: [], // top-level hosts where nothing runs
+	share: true, // upload own rules as votes
+	useShared: true, // apply rules taught by others
+	minVotes: 2, // distinct users needed before a shared rule is applied
+	serverUrl: 'https://cookies.vrana.cz/api.php',
 };
 
 export function normHost(host) {
@@ -67,7 +71,8 @@ export async function importData(data) {
 	const items = {};
 	for (const r of data.rules) {
 		if (!r.id || !r.host || !(r.selector || r.text)) continue;
-		items['r:' + r.id] = r;
+		const { shared, ...rule } = r; // not voted for under this user's id yet
+		items['r:' + r.id] = rule;
 	}
 	if (data.settings) items.settings = { ...(await getSettings()), ...data.settings };
 	await chrome.storage.sync.set(items);

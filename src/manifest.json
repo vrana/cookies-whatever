@@ -11,7 +11,7 @@
 	},
 	"background": { "service_worker": "background.js" },
 	"options_ui": { "page": "options.html", "open_in_tab": true },
-	"permissions": ["storage", "scripting", "contextMenus"],
+	"permissions": ["storage", "scripting", "contextMenus", "alarms"],
 	"host_permissions": ["<all_urls>"],
 	"content_scripts": [
 		{
