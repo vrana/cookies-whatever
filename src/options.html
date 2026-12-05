@@ -53,10 +53,11 @@
 	<p class="hint">Applies to rules shared by others and to the autoconsent fallback. Your own rules always click what you taught. With "Reject or Accept" a shared rule counts all its votes and the fallback still prefers rejecting.</p>
 </fieldset>
 
-<h2>Sharing</h2>
+<h2 id="sharing">Sharing</h2>
 <fieldset>
 	<label><input type="checkbox" id="share"> Share the rules I teach</label>
 	<p class="hint">Each rule you teach counts as one vote. What is sent: the host of the frame showing the banner (for example <code>widget.packeta.com</code>), the banner and button selectors, the button text, Accept or Reject, whether the rule is generic, and a random ID (below). Not sent: page URLs, the site you were on, your history or anything else. Hosts that look private (intranets, IP addresses, localhost) are never sent.</p>
+	<p class="hint" id="consentHint" hidden>Firefox asks for your permission before anything is uploaded; until then nothing is sent.</p>
 	<label><input type="checkbox" id="useShared"> Use rules shared by others</label>
 	<label>Apply a shared rule once at least <input type="number" id="minVotes" min="1" max="50" style="width:4em"> different users taught it.</label>
 	<p class="hint">The whole list is downloaded every few hours, so the server never learns which sites you visit. Your own rules always win over shared ones.</p>

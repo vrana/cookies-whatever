@@ -1,6 +1,6 @@
 // Builds the unpacked extension into dist/.
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
 const out = 'dist';
@@ -107,4 +107,23 @@ function ico(sizes) {
 }
 writeFileSync('server/public/favicon.ico', ico([16, 32, 48]));
 
-console.log('Built', out);
+// ---- Firefox: the same bundle with a Firefox manifest ----
+// Firefox runs MV3 backgrounds as event pages (background.scripts), needs a gecko id (also for storage.sync),
+// and since Firefox 140 declares data collection. Uploading is optional and asked for in the options page
+// (DATA_COLLECTION in src/share.js must list the same types).
+const ff = 'dist-firefox';
+rmSync(ff, { recursive: true, force: true });
+cpSync(out, ff, { recursive: true });
+const manifest = JSON.parse(readFileSync('src/manifest.json', 'utf8'));
+delete manifest.minimum_chrome_version;
+manifest.background = { scripts: ['background.js'] };
+manifest.browser_specific_settings = {
+	gecko: {
+		id: 'cookies-whatever@vrana.cz',
+		strict_min_version: '140.0',
+		data_collection_permissions: { required: ['none'], optional: ['browsingActivity', 'websiteActivity'] },
+	},
+};
+writeFileSync(`${ff}/manifest.json`, JSON.stringify(manifest, null, '\t') + '\n');
+
+console.log('Built', out, ff);

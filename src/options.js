@@ -1,7 +1,12 @@
 import { deleteRules, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
-import { effectiveVotes, getShared, getUserId } from './share.js';
+import { DATA_COLLECTION, consentGranted, effectiveVotes, getShared, getUserId } from './share.js';
 
 const $ = (id) => document.getElementById(id);
+let consentNeeded = false; // Firefox 140+: uploading needs the browser's data consent
+chrome.permissions.getAll().then((p) => {
+	consentNeeded = 'data_collection' in p;
+	$('consentHint').hidden = !consentNeeded;
+});
 
 function el(tag, props = {}, ...children) {
 	const e = Object.assign(document.createElement(tag), props);
@@ -88,7 +93,8 @@ async function renderSettings() {
 	$('autoconsent').checked = s.autoconsent;
 	$('choice').value = s.choice;
 	$('heuristics').checked = s.heuristics;
-	$('share').checked = s.share;
+	// Firefox: the box is ticked only when the browser's data consent is granted too.
+	$('share').checked = s.share && (await consentGranted());
 	$('useShared').checked = s.useShared;
 	$('minVotes').value = s.minVotes;
 	$('serverUrl').value = s.serverUrl;
@@ -110,7 +116,18 @@ $('autoconsent').addEventListener('change', (e) => setSettings({ autoconsent: e.
 $('choice').addEventListener('change', (e) => setSettings({ choice: e.target.value }).then(() => status('Saved')));
 $('heuristics').addEventListener('change', (e) => setSettings({ heuristics: e.target.checked }).then(() => status('Saved')));
 $('filter').addEventListener('input', renderRules);
-$('share').addEventListener('change', (e) => setSettings({ share: e.target.checked }).then(() => status('Saved')));
+$('share').addEventListener('change', async (e) => {
+	const share = e.target.checked;
+	// Firefox asks for its built-in data consent; the request has to start in this click, before any await.
+	const granted = share && consentNeeded ? chrome.permissions.request({ data_collection: DATA_COLLECTION }) : true;
+	if (!(await granted)) {
+		e.target.checked = false;
+		return;
+	}
+	await setSettings({ share });
+	status('Saved');
+	if (share) message('cc:syncNow').catch(() => {}); // upload what was taught so far
+});
 $('useShared').addEventListener('change', (e) => setSettings({ useShared: e.target.checked }).then(() => status('Saved')));
 $('minVotes').addEventListener('change', (e) => {
 	const n = Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1));

@@ -92,11 +92,11 @@ async function disarm(tabId) {
 // For tests: upload pending votes and download shared rules now.
 globalThis.ccSync = () => syncNow();
 
-// For tests: arm the active tab without clicking the toolbar icon.
-globalThis.ccArm = async () => {
-	const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-	await arm(tab.id);
-	return tab.id;
+// For tests: arm a tab (default: the active one) without clicking the toolbar icon.
+globalThis.ccArm = async (tabId) => {
+	tabId ??= (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id;
+	await arm(tabId);
+	return tabId;
 };
 
 chrome.action.onClicked.addListener(async (tab) => {
@@ -163,8 +163,12 @@ async function rulesFor(host, settings) {
 	return { mine, rules: [...mine, ...generic, ...shared], sharedForHost: shared.filter((r) => hostMatches(r.host, host)) };
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 	periodicSync();
+	// Firefox asks for data consent before anything is uploaded: show where to allow sharing.
+	if (reason === 'install' && 'data_collection' in (await chrome.permissions.getAll())) {
+		chrome.tabs.create({ url: chrome.runtime.getURL('options.html#sharing') });
+	}
 	chrome.contextMenus.removeAll(() => {
 		chrome.contextMenus.create({ id: 'pick', title: 'Teach: click the cookie button on this page', contexts: ['action'] });
 		chrome.contextMenus.create({ id: 'forget', title: 'Forget rules learned on this site', contexts: ['action'] });
@@ -293,8 +297,8 @@ async function handle(msg, sender) {
 			await chrome.storage.session.remove('armed:' + tabId);
 			await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
 			await flashBadge(tabId, 'saved');
-			// Let the user confirm or switch Accept/Reject; the bar lives in the top frame even for iframe banners.
-			sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: rule.action, text: rule.text || rule.selector || '' });
+			// Ask Accept or Reject only when it could not be guessed (needed for sharing); the bar lives in the top frame.
+			if (!rule.action) sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: rule.action, text: rule.text || rule.selector || '' });
 			return { ok: true, rule };
 		}
 		case 'cc:setAction': {

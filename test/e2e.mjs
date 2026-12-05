@@ -134,8 +134,8 @@ await test('teach a button inside a cross-origin iframe', async () => {
 	assert.equal(rule.generic, true);
 	assert.equal(rule.action, 'reject', 'guessed from the button text');
 	assert.doesNotMatch(rule.selector, /x9f3k2|q2w7e5/, 'generated classes must not be used');
-	// The confirmation bar is shown in the top frame even though the click was in the iframe.
-	await page.locator('text=Remembered').waitFor();
+	await page.waitForTimeout(300);
+	assert.equal(await page.locator('text=Accept or Reject?').count(), 0, 'no question when the action was guessed');
 	// The click itself went through to the page.
 	assert.equal(await choice(page.frame({ url: /widget\.html/ })), 'reject');
 	assert.equal(await page.locator('text=Click the cookie-banner button').count(), 0, 'hint removed');
@@ -169,14 +169,21 @@ await test('teach a non-generic banner; it does not leak to other sites', async 
 	const rule = (await rules()).find((r) => r.host === 'plain.test');
 	assert.equal(rule.generic, false);
 	assert.equal(rule.action, 'accept', '"OK" is guessed as accept');
-	// Switch it in the confirmation bar.
-	await page.locator('button[data-a=reject]').click();
-	await waitFor(async () => (await rules()).find((r) => r.host === 'plain.test').action === 'reject', 'action switched to reject');
 	await page.reload();
 	await waitFor(() => choice(page.mainFrame()), 'auto-click on plain.test');
 	await page.goto(url('plain2', 'plain.html'));
 	await page.waitForTimeout(1500);
 	assert.equal(await choice(page.mainFrame()), null, 'must not click on plain2.test');
+});
+
+await test('an unguessable button asks Accept or Reject', async () => {
+	await page.goto(url('ask', 'ask.html'));
+	await arm();
+	await page.click('button.go');
+	await page.locator('text=Accept or Reject?').waitFor(); // shadow DOM bar in the top frame
+	assert.equal((await rules()).find((r) => r.host === 'ask.test').action, '');
+	await page.locator('button[data-a=reject]').click();
+	await waitFor(async () => (await rules()).find((r) => r.host === 'ask.test').action === 'reject', 'action set to reject');
 });
 
 await test('shadow DOM banner', async () => {

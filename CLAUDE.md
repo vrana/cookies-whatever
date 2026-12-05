@@ -2,17 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and then a button in a cookie banner. That click is saved as a rule and replayed on later visits. DuckDuckGo's `@duckduckgo/autoconsent` is the fallback for sites without a rule.
+Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the toolbar icon and then a button in a cookie banner. That click is saved as a rule and replayed on later visits. DuckDuckGo's `@duckduckgo/autoconsent` is the fallback for sites without a rule.
 
 ## Commands
 
 - `npm run build`: esbuild bundles `src/` into `dist/`, copies autoconsent's `rules.json` and `compact-rules.json` into `dist/autoconsent/`, and generates the PNG icons in code (`build.mjs`, no image assets). Load `dist/` unpacked in Chrome.
-- `npm test`: builds, runs `test/unit.mjs` (pure functions, no browser), then `test/e2e.mjs`. This is one script, not a test runner, so you can't pick individual tests. To run a subset, comment out `test(...)` blocks or run `node test/e2e.mjs` directly after a build.
+- `npm test`: builds, runs `test/unit.mjs` (pure functions, no browser), then `test/e2e.mjs` and `test/firefox.mjs`. Each is one script, not a test runner, so you can't pick individual tests. To run a subset, comment out `test(...)` blocks or run a file directly after a build.
   - `test/e2e.mjs` defaults to **Edge** (`BROWSER=msedge`) because branded Chrome ignores `--load-extension`. Other options are `BROWSER=chromium` (Playwright's Chromium) and `BROWSER_PATH=<exe>`. `HEADED=1` shows the browser window.
   - The test serves `test/fixtures/` on a random port and maps `*.test` to 127.0.0.1 with `--host-resolver-rules`. That makes `shop.test` and `widget.test` different sites. Rules are keyed by hostname and ignore the port, so fixtures need distinct hostnames, not distinct ports.
   - The test can't click the toolbar icon. It starts teaching by calling `globalThis.ccArm()` in the service worker, a hook defined in `background.js`.
   - The server and sharing tests run only when `CW_DB_USER` is set; `CW_DB_PASS` is also read, and `CW_DB_NAME` must end in `_test`. The run first does `php server/test.php`, which drops and recreates the tables, then starts `php -S` on `server/public/`. Test browsers map `cookies.vrana.cz` to `~NOTFOUND`, and `launch()` points `serverUrl` at the local server.
   - `globalThis.ccSync()` in the service worker flushes queued votes and downloads the shared rules.
+  - `npm run build` also writes `dist-firefox/`: a copy of `dist/` with a Firefox manifest generated in `build.mjs` (`background.scripts`, gecko id, `strict_min_version` 140, `data_collection_permissions`).
+  - `test/firefox.mjs` is a minimal WebDriver BiDi client (Node's built-in WebSocket) for the installed Firefox, not Playwright, which cannot load Firefox extensions. BiDi cannot navigate to `moz-extension:`; the test uses the options tab the extension opens on install, and needs `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` to evaluate there. Clicks inside a cross-origin iframe must target the iframe's own browsing context. `*.test` hosts are mapped with the `network.dns.localDomains` pref.
 - `php server/test.php` runs the server tests on their own, using the same env vars.
 - There is no linter or formatter config. The code uses tabs and single quotes.
 
@@ -26,7 +28,7 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 - The background tracks the "armed" state per tab in `chrome.storage.session`, because the service worker can be stopped at any time.
 - Arming broadcasts `cc:arm` to all frames, including cross-origin iframes. If no frame answers (the tab was open before the extension was installed), the background injects `content.js` with `executeScript` and tries again.
 - The picker's capture-phase click listener does **not** call `preventDefault`. It builds the rule synchronously, before the page's own handler removes the banner.
-- The rule's `action` (`reject`, `accept` or `''` when unknown) is guessed by `guessAction()` in `src/action.js` from the button text, then from its attributes. After saving, the background sends `cc:saved` to the top frame, which shows a shadow-DOM bar to confirm or switch it (`cc:setAction`). The bar never auto-closes while the action is `''`.
+- The rule's `action` (`reject`, `accept` or `''` when unknown) is guessed by `guessAction()` in `src/action.js` from the button text, then from its attributes. Only when it is `''`, the background sends `cc:saved` to the top frame, which shows a shadow-DOM bar asking Accept or Reject (`cc:setAction`).
 
 **Rules** (`src/selector.js`, `src/rules.js`).
 - `host` is the host of the **frame** where the click happened, not the top page. That is how a `widget.packeta.com` rule works on every shop that embeds the widget. `topHost` is only informational.
@@ -63,8 +65,9 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
   - Shared rules get the id `s:<key>`. A qualifying shared rule also disables autoconsent in that frame.
 - **Server side.** `rules.generic` means the anchor matches `BANNER_WORDS` (eligible); the PHP copy of that list must stay in sync with `src/selector.js`. Each vote stores its own `action` and `generic`. `exportRules()` exports the majority action (`''` on a tie) with `accept`/`reject` counts, and `generic` = eligible and at least half the voters want it. Blocked rules and votes from blocked users are excluded.
 - **Schema changes** go into `server/schema.sql` and also into a new numbered script in `server/migrations/` for the deployed database.
+- **Firefox data consent.** Uploads need `settings.share` and, in Firefox, the optional `data_collection` permissions in `DATA_COLLECTION` (`consentGranted()`/`sharingAllowed()` in `src/share.js`; the list must match `build.mjs`). Chrome has no `data_collection` in `permissions.getAll()`, so it is always allowed there. The options page requests consent from the Share checkbox's change handler (user gesture), and the background opens the options page on install when consent exists.
 - **Messages from the options page.** `cc:syncNow` and `cc:newUserId` are accepted only from `options.html`, which has no content-script frame.
 
 ## Repo conventions
 
-- `dist/`, `node_modules/` and `server/config.php` are gitignored.
+- `dist/`, `dist-firefox/`, `node_modules/` and `server/config.php` are gitignored.

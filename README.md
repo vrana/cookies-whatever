@@ -1,10 +1,10 @@
 # Cookies Whatever
 
-A Chrome extension that clicks cookie-consent buttons for you, using rules **you** teach it.
+A Chrome and Firefox extension that clicks cookie-consent buttons for you, using rules **you** teach it.
 
 1. Click the toolbar icon (the badge shows **PICK** and a hint appears at the top of the page).
 2. Click the button you want in the cookie banner ("Reject all", "Souhlasím", …). The click still goes through to the page.
-3. A bar at the top of the page confirms whether the button **Rejects** or **Accepts** cookies. It is guessed from the button text (in English, Czech, Slovak, German, French, Spanish, Italian, Dutch and Polish); click the other option if the guess is wrong. When there is no guess, the bar stays until you answer.
+3. The extension guesses whether the button **Rejects** or **Accepts** cookies from its text (in English, Czech, Slovak, German, French, Spanish, Italian, Dutch and Polish). Only when it can't guess, a bar at the top of the page asks you. You can change it in the options page.
 4. From then on that button is clicked automatically.
 
 It works inside iframes. For example, the Packeta pickup-point widget on itoner.cz is a `widget.packeta.com` iframe with its own CookieFirst banner.
@@ -19,6 +19,8 @@ npm run build
 ```
 
 Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `dist/` folder.
+
+For Firefox (140 or newer), the build also writes `dist-firefox/`: the same code with a Firefox manifest (an event-page background, the add-on id `cookies-whatever@vrana.cz` and data-collection declarations). Load it from `about:debugging` → This Firefox → **Load Temporary Add-on…** (pick `dist-firefox/manifest.json`), or zip its contents for addons.mozilla.org.
 
 ## How rules work
 
@@ -46,6 +48,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 - **Generic.** A shared rule is generic when its banner container looks consent-related **and** at least half of its voters kept *Generic* ticked.
 - **Applying.** Options → *Apply a shared rule once at least N different users taught it* (default 2). Your own rules always win over shared ones.
 - **Existing rules.** Rules taught before sharing existed, or before Accept/Reject, are classified from their text and uploaded at startup and on every sync. A rule whose action can't be guessed is uploaded once you choose Accept or Reject in the options page.
+- **Firefox.** Firefox requires opt-in consent before an extension sends browsing data, so sharing starts off there: the options page opens after install, and ticking *Share the rules I teach* shows Firefox's own consent prompt (data types `browsingActivity` and `websiteActivity`, both optional). Nothing is uploaded until it is granted. Using shared rules needs no consent, since it only downloads.
 - **Privacy.**
   - Users are random 128-bit IDs, stored in `chrome.storage.sync`, so your devices count as one user.
   - An upload contains only the frame host, the container and button selectors, the button text, Accept/Reject, the generic flag and the ID. The page URL and the top-level site are never sent.
@@ -77,9 +80,11 @@ The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Sit
 npm test
 ```
 
-This builds `dist/`, runs the unit tests in `test/unit.mjs` and then `test/e2e.mjs`. The test starts a local server with fixture sites (`shop.test` embedding `widget.test`, and others), loads the extension in a real browser and checks teaching, replay, generic matching, shadow DOM, cancel and re-teaching.
+This builds `dist/` and `dist-firefox/`, runs the unit tests in `test/unit.mjs`, then `test/e2e.mjs` and `test/firefox.mjs`. The test starts a local server with fixture sites (`shop.test` embedding `widget.test`, and others), loads the extension in a real browser and checks teaching, replay, generic matching, shadow DOM, cancel and re-teaching.
 
 Branded Chrome ignores `--load-extension`, so the test defaults to **Edge** (`BROWSER=msedge`). Use `BROWSER=chromium` for Playwright's Chromium (`npx playwright install chromium`), or `BROWSER_PATH=…` for any other binary.
+
+`test/firefox.mjs` drives an installed Firefox (`FIREFOX_PATH`, default `C:\Program Files\Mozilla Firefox\firefox.exe`; skipped if missing) over WebDriver BiDi with no extra packages. It installs `dist-firefox/` temporarily and checks teaching in a cross-origin iframe, replay, generic rules and that nothing is uploaded without data consent.
 
 The server and sharing tests run only when `CW_DB_USER` is set. They also read `CW_DB_PASS`, `CW_DB_HOST` and `CW_DB_NAME`, where the database name must end in `_test` and defaults to `vr_cookies_test`. The run starts with `php server/test.php`, which recreates the tables. The extension tests then use `php -S` serving `server/public/`. Test browsers resolve `cookies.vrana.cz` to nothing, so they can never reach production.
 

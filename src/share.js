@@ -13,6 +13,23 @@ function randomId() {
 	return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Firefox's built-in data consent (Firefox 140+): uploading needs these optional data_collection permissions,
+ * which the user grants from the options page. Keep in sync with data_collection_permissions in build.mjs.
+ */
+export const DATA_COLLECTION = ['browsingActivity', 'websiteActivity'];
+
+/** Whether the browser lets us upload. Browsers without data consent (Chrome) report no data_collection: allowed. */
+export async function consentGranted() {
+	const { data_collection: granted } = await chrome.permissions.getAll();
+	return !granted || DATA_COLLECTION.every((t) => granted.includes(t));
+}
+
+/** Uploading is on: the user's setting plus, in Firefox, the browser's data consent. */
+export async function sharingAllowed(settings) {
+	return !!settings.share && (await consentGranted());
+}
+
 /** Random user id, shared by the user's Chrome profiles via storage.sync so one person is one vote. */
 export async function getUserId() {
 	const { userId } = await chrome.storage.sync.get('userId');
@@ -88,6 +105,7 @@ export function flush() {
 
 async function doFlush() {
 	const settings = await getSettings();
+	if (!(await consentGranted())) return; // the queue waits until the user allows it
 	const user = await getUserId();
 	for (;;) {
 		const [op] = await getQueue();
@@ -135,9 +153,10 @@ async function queueUnvote(rule) {
 export async function onStorageChanged(changes, area) {
 	if (area !== 'sync') return;
 	const settings = await getSettings();
+	const share = await sharingAllowed(settings);
 	let touched = false;
 	for (const [k, { oldValue, newValue }] of Object.entries(changes)) {
-		if (k === 'settings' && settings.share && !oldValue?.share && newValue?.share) {
+		if (k === 'settings' && share && !oldValue?.share && newValue?.share) {
 			for (const rule of await getRules()) if (!rule.shared) await queueVote(rule);
 			touched = true;
 		}
@@ -150,7 +169,7 @@ export async function onStorageChanged(changes, area) {
 		}
 		// The vote carries action and generic, so changing either re-votes.
 		const changed = oldKey !== newKey || oldValue?.action !== newValue?.action || !!oldValue?.generic !== !!newValue?.generic;
-		if (newValue && settings.share && (!newValue.shared || changed)) {
+		if (newValue && share && (!newValue.shared || changed)) {
 			await queueVote(newValue);
 			touched = true;
 		}
@@ -160,8 +179,7 @@ export async function onStorageChanged(changes, area) {
 
 /** Queue votes for classified rules that were never uploaded (taught before sharing, or while it was off). */
 export async function queueUnshared() {
-	const settings = await getSettings();
-	if (!settings.share) return;
+	if (!(await sharingAllowed(await getSettings()))) return;
 	for (const rule of await getRules()) if (!rule.shared) await queueVote(rule);
 }
 
