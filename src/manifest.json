@@ -1,6 +1,6 @@
 {
 	"manifest_version": 3,
-	"name": "Cookie Clicker (teach by click)",
+	"name": "Cookies Whatever",
 	"description": "Click the icon, click the cookie-banner button once — it is clicked automatically from then on. Falls back to DuckDuckGo autoconsent.",
 	"version": "0.1.0",
 	"minimum_chrome_version": "111",

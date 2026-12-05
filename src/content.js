@@ -3,8 +3,8 @@ import { anchorPresent, clickableFrom, describe, isVisible, resolve } from './se
 import { hostMatches } from './rules.js';
 
 // Runs in every frame (incl. cross-origin iframes). Guard against double injection (manifest + executeScript).
-if (!globalThis.__cookieClickerLoaded) {
-	globalThis.__cookieClickerLoaded = true;
+if (!globalThis.__cookiesWhateverLoaded) {
+	globalThis.__cookiesWhateverLoaded = true;
 	main();
 }
 

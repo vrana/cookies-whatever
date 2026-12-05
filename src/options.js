@@ -93,7 +93,7 @@ $('filter').addEventListener('input', renderRules);
 
 $('export').addEventListener('click', async () => {
 	const blob = new Blob([JSON.stringify(await exportData(), null, '\t')], { type: 'application/json' });
-	const a = el('a', { href: URL.createObjectURL(blob), download: `cookie-clicker-rules-${new Date().toISOString().slice(0, 10)}.json` });
+	const a = el('a', { href: URL.createObjectURL(blob), download: `cookies-whatever-rules-${new Date().toISOString().slice(0, 10)}.json` });
 	a.click();
 	URL.revokeObjectURL(a.href);
 });

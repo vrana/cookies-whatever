@@ -1,4 +1,4 @@
-# Cookie Clicker (teach by click)
+# Cookies Whatever
 
 A Chrome extension that clicks cookie-consent buttons for you, using rules **you** teach it.
 
