@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS rules (
 	container VARCHAR(500) NULL, -- banner fingerprint
 	hosts TEXT NOT NULL, -- JSON array of shadow-host selectors
 	selector VARCHAR(1000) NULL,
-	generic TINYINT NOT NULL DEFAULT 0, -- may apply on other hosts where the anchor is present
+	generic TINYINT NOT NULL DEFAULT 0, -- eligible for generic use: the anchor looks like a consent banner
 	blocked TINYINT NOT NULL DEFAULT 0,
 	created DATE NOT NULL,
 	KEY (host)
@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS votes (
 	rule_id INT UNSIGNED NOT NULL,
 	user_id CHAR(32) NOT NULL,
 	text VARCHAR(80) NOT NULL DEFAULT '', -- button text as this user saw it (language varies)
+	action VARCHAR(8) NOT NULL DEFAULT '', -- 'accept' or 'reject', as this user classified the button
+	generic TINYINT NOT NULL DEFAULT 0, -- this user wants it applied on other sites with the same banner
 	created DATE NOT NULL,
 	PRIMARY KEY (rule_id, user_id),
 	KEY (user_id),

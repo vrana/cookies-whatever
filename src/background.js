@@ -1,6 +1,7 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
 import { getRules, getSettings, hostMatches, newId, normHost, recordHit, saveRule, setSettings, deleteRules } from './rules.js';
-import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, syncShared } from './share.js';
+import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, syncShared } from './share.js';
+import { guessAction } from './action.js';
 
 // ---------- badge ----------
 
@@ -89,10 +90,7 @@ async function disarm(tabId) {
 }
 
 // For tests: upload pending votes and download shared rules now.
-globalThis.ccSync = async () => {
-	await flush();
-	await syncShared({ force: true });
-};
+globalThis.ccSync = () => syncNow();
 
 // For tests: arm the active tab without clicking the toolbar icon.
 globalThis.ccArm = async () => {
@@ -120,19 +118,30 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 
 // ---------- sharing ----------
 
+/** Rules taught before Accept/Reject existed get a guessed action ('' when unsure; options asks the user). */
+async function migrateActions() {
+	for (const rule of await getRules()) {
+		if (rule.action === undefined) await saveRule({ ...rule, action: guessAction(rule.text, rule.selector || '') });
+	}
+}
+
+/** Upload everything pending (including rules never shared), then download the shared list. */
+async function syncNow({ force = true } = {}) {
+	await migrateActions();
+	await queueUnshared();
+	await flush().catch((e) => console.warn(e));
+	await syncShared({ force });
+}
+
 function periodicSync() {
 	getUserId();
 	chrome.alarms.create('sync', { periodInMinutes: 360 });
-	flush().catch((e) => console.warn(e));
-	syncShared();
+	syncNow({ force: false }).catch((e) => console.warn(e));
 }
 
 chrome.runtime.onStartup.addListener(periodicSync);
 chrome.alarms.onAlarm.addListener((alarm) => {
-	if (alarm.name === 'sync') {
-		flush().catch((e) => console.warn(e));
-		syncShared();
-	}
+	if (alarm.name === 'sync') syncNow({ force: false }).catch((e) => console.warn(e));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
 	onStorageChanged(changes, area).catch((e) => console.warn(e));
@@ -147,7 +156,7 @@ async function rulesFor(host, settings) {
 	const own = await getRules();
 	const mine = own.filter((r) => hostMatches(r.host, host));
 	const generic = own.filter((r) => r.generic && !hostMatches(r.host, host));
-	const shared = settings.useShared ? applicableShared((await getShared()).rules, host, own, settings.minVotes) : [];
+	const shared = settings.useShared ? applicableShared((await getShared()).rules, host, own, settings.minVotes, settings.choice) : [];
 	return { mine, rules: [...mine, ...generic, ...shared], sharedForHost: shared.filter((r) => hostMatches(r.host, host)) };
 }
 
@@ -198,19 +207,21 @@ async function autoconsentInit(msg, sender) {
 	const { mine, sharedForHost } = await rulesFor(frameHost, settings);
 	const hasRule = mine.length > 0 || sharedForHost.length > 0;
 	const enabled = settings.autoconsent && !armed && !hasRule && !isDisabled(settings, sender.tab.url);
+	// "Reject or Accept" opts out where the CMP rule can; its heuristics may fall back to accepting.
+	const autoAction = settings.choice === 'accept' ? 'optIn' : 'optOut';
 	let bundle = { autoconsent: [] };
 	if (enabled) {
 		const { compact, full } = await loadAutoconsentRules();
 		bundle =
-			settings.autoAction === 'optIn'
+			autoAction === 'optIn'
 				? { autoconsent: full }
 				: { autoconsent: [], compact: filterCompactRules(compact, { url, mainFrame: frameId === 0 }) };
 	}
 	const config = {
 		enabled,
-		autoAction: settings.autoAction,
+		autoAction,
 		enableHeuristicDetection: settings.heuristics,
-		heuristicMode: settings.heuristics ? (settings.autoAction === 'optIn' ? 'tier2' : 'reject') : 'off',
+		heuristicMode: settings.heuristics ? (settings.choice === 'reject' ? 'reject' : 'tier2') : 'off',
 		enablePopupMutationObserver: true,
 	};
 	sendToFrame(tabId, frameId, { type: 'initResp', rules: bundle, config });
@@ -251,8 +262,7 @@ async function handle(msg, sender) {
 		}
 		// --- from the options page ---
 		case 'cc:syncNow':
-			await flush();
-			await syncShared({ force: true });
+			await syncNow();
 			return getShared();
 		case 'cc:newUserId':
 			await newUserId();
@@ -263,6 +273,7 @@ async function handle(msg, sender) {
 				host: normHost(msg.host),
 				topHost: hostOf(sender.tab.url),
 				...msg.rule,
+				action: ['accept', 'reject'].includes(msg.rule?.action) ? msg.rule.action : '',
 				created: Date.now(),
 			};
 			if (!rule.host) {
@@ -279,7 +290,15 @@ async function handle(msg, sender) {
 			await chrome.storage.session.remove('armed:' + tabId);
 			await broadcast(tabId, { type: 'cc:disarm' }).catch(() => {});
 			await flashBadge(tabId, 'saved');
+			// Let the user confirm or switch Accept/Reject; the bar lives in the top frame even for iframe banners.
+			sendToFrame(tabId, 0, { type: 'cc:saved', id: rule.id, action: rule.action, text: rule.text || rule.selector || '' });
 			return { ok: true, rule };
+		}
+		case 'cc:setAction': {
+			const rule = (await getRules()).find((r) => r.id === msg.id);
+			if (!rule || !['accept', 'reject'].includes(msg.action)) return { ok: false };
+			await saveRule({ ...rule, action: msg.action });
+			return { ok: true };
 		}
 		case 'cc:cancel':
 			await disarm(tabId);

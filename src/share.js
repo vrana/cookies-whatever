@@ -34,8 +34,8 @@ export function isPrivateHost(host) {
 
 /** Exactly what is sent to the server for a rule (no topHost, no stats). */
 function payload(rule) {
-	const { host, container, hosts, selector, text, generic } = rule;
-	return { host, container: container || null, hosts: hosts || [], selector: selector || null, text: text || '', generic: !!generic };
+	const { host, container, hosts, selector, text, generic, action } = rule;
+	return { host, container: container || null, hosts: hosts || [], selector: selector || null, text: text || '', generic: !!generic, action };
 }
 
 // ---------- upload queue ----------
@@ -114,8 +114,13 @@ async function markShared(key) {
 	}
 }
 
+/** Only rules the user has classified are shared: an unclassified vote would be useless to others. */
+function shareable(rule) {
+	return (rule.action === 'accept' || rule.action === 'reject') && !isPrivateHost(rule.host);
+}
+
 async function queueVote(rule) {
-	if (isPrivateHost(rule.host)) return;
+	if (!shareable(rule)) return;
 	await enqueue({ action: 'vote', key: await ruleKey(rule), rule: payload(rule) });
 }
 
@@ -143,12 +148,21 @@ export async function onStorageChanged(changes, area) {
 			await queueUnvote(oldValue);
 			touched = true;
 		}
-		if (newValue && settings.share && (!newValue.shared || oldKey !== newKey)) {
+		// The vote carries action and generic, so changing either re-votes.
+		const changed = oldKey !== newKey || oldValue?.action !== newValue?.action || !!oldValue?.generic !== !!newValue?.generic;
+		if (newValue && settings.share && (!newValue.shared || changed)) {
 			await queueVote(newValue);
 			touched = true;
 		}
 	}
 	if (touched) flush().catch((e) => console.warn(e));
+}
+
+/** Queue votes for classified rules that were never uploaded (taught before sharing, or while it was off). */
+export async function queueUnshared() {
+	const settings = await getSettings();
+	if (!settings.share) return;
+	for (const rule of await getRules()) if (!rule.shared) await queueVote(rule);
 }
 
 /** Withdraw all votes under the current id, switch to a new random id and vote again. */
@@ -190,24 +204,40 @@ function anchorOf(rule) {
 }
 
 /**
- * Shared rules to use in a frame on `host`, given the user's own rules and threshold.
+ * Votes that count for the user's preference: with 'accept' / 'reject' only votes classifying the button that way,
+ * and only when that is the majority; with 'any' all votes.
+ */
+export function effectiveVotes(rule, choice) {
+	if (choice === 'any') return rule.votes;
+	return rule.action === choice ? rule[choice] || 0 : 0;
+}
+
+/**
+ * Shared rules to use in a frame on `host`, given the user's own rules, threshold and preferred action
+ * ('reject' | 'accept' | 'any'), most votes first.
  * Own rules win: shared host rules are skipped when the user has a rule for the host, shared generic rules when
  * the user has a rule with the same anchor.
  */
-export function applicableShared(shared, host, ownRules, minVotes) {
+export function applicableShared(shared, host, ownRules, minVotes, choice) {
 	const ownForHost = ownRules.some((r) => hostMatches(r.host, host));
 	const ownAnchors = new Set(ownRules.map(anchorOf).filter(Boolean));
 	const out = [];
 	const seenGeneric = new Set();
 	for (const r of shared) {
+		const votes = effectiveVotes(r, choice);
 		if (hostMatches(r.host, host)) {
-			if (!ownForHost && r.votes >= minVotes) out.push({ ...r, id: 's:' + r.key });
-		} else if (r.generic && (r.genericVotes || 0) >= minVotes && !ownAnchors.has(anchorOf(r))) {
+			if (!ownForHost && votes >= minVotes) out.push({ ...r, id: 's:' + r.key, rank: votes });
+		} else if (
+			r.generic &&
+			(r.genericVotes || 0) >= minVotes &&
+			(choice === 'any' || r.action === choice) &&
+			!ownAnchors.has(anchorOf(r))
+		) {
 			const sig = JSON.stringify([r.container, r.hosts, r.selector]);
 			if (seenGeneric.has(sig)) continue;
 			seenGeneric.add(sig);
-			out.push({ ...r, id: 's:' + r.key });
+			out.push({ ...r, id: 's:' + r.key, rank: r.genericVotes });
 		}
 	}
-	return out;
+	return out.sort((a, b) => b.rank - a.rank);
 }

@@ -96,9 +96,22 @@ function normalizeRule(mixed $rule): array {
 	if ($selector === null && $text === '') {
 		throw new ApiError('Rule needs a selector or a text');
 	}
+	$action = $rule['action'] ?? '';
+	if (!in_array($action, ['', 'accept', 'reject'], true)) {
+		throw new ApiError('Invalid action');
+	}
 	$anchor = $container ?? ($hosts[0] ?? '');
-	$generic = !empty($rule['generic']) && $selector !== null && preg_match(BANNER_WORDS, $anchor);
-	return [$host, $container, $hosts, $selector, $text, $generic];
+	$eligible = $selector !== null && (bool) preg_match(BANNER_WORDS, $anchor);
+	return [
+		'host' => $host,
+		'container' => $container,
+		'hosts' => $hosts,
+		'selector' => $selector,
+		'text' => $text,
+		'eligible' => $eligible, // may be used generically at all
+		'generic' => $eligible && !empty($rule['generic']), // this user's choice
+		'action' => $action,
+	];
 }
 
 /** Identity of a rule. Must match ruleKey() in src/share.js (JSON.stringify of the same array). */
@@ -118,7 +131,7 @@ function rateLimit(string $ipHash, string $kind, int $limit): void {
 }
 
 function vote(string $user, mixed $rule, string $ipHash): string {
-	[$host, $container, $hosts, $selector, $text, $generic] = normalizeRule($rule);
+	$r = normalizeRule($rule);
 	rateLimit($ipHash, 'write', LIMIT_WRITES_PER_IP);
 	if (!q('SELECT 1 FROM users WHERE id = ?', [$user])->fetchColumn()) {
 		rateLimit($ipHash, 'user', LIMIT_NEW_USERS_PER_IP);
@@ -128,11 +141,14 @@ function vote(string $user, mixed $rule, string $ipHash): string {
 	if ($today >= LIMIT_VOTES_PER_USER) {
 		throw new ApiError('Too many votes today', 429);
 	}
-	$key = ruleKey($host, $container, $hosts, $selector, $text);
-	q('INSERT INTO rules (rule_key, host, container, hosts, selector, generic, created) VALUES (?, ?, ?, ?, ?, ?, CURDATE())
-		ON DUPLICATE KEY UPDATE generic = GREATEST(generic, VALUES(generic))', [$key, $host, $container, json_encode($hosts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $selector, (int) $generic]);
+	$key = ruleKey($r['host'], $r['container'], $r['hosts'], $r['selector'], $r['text']);
+	// rules.generic is eligibility, which depends only on the key's parts; whether a rule is used generically is voted.
+	q('INSERT IGNORE INTO rules (rule_key, host, container, hosts, selector, generic, created) VALUES (?, ?, ?, ?, ?, ?, CURDATE())',
+		[$key, $r['host'], $r['container'], json_encode($r['hosts'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $r['selector'], (int) $r['eligible']]);
 	$ruleId = (int) q('SELECT id FROM rules WHERE rule_key = ?', [$key])->fetchColumn();
-	q('INSERT INTO votes (rule_id, user_id, text, created) VALUES (?, ?, ?, CURDATE()) ON DUPLICATE KEY UPDATE text = VALUES(text)', [$ruleId, $user, $text]);
+	q('INSERT INTO votes (rule_id, user_id, text, action, generic, created) VALUES (?, ?, ?, ?, ?, CURDATE())
+		ON DUPLICATE KEY UPDATE text = VALUES(text), action = VALUES(action), generic = VALUES(generic)',
+		[$ruleId, $user, $r['text'], $r['action'], (int) $r['generic']]);
 	return $key;
 }
 
@@ -146,11 +162,15 @@ function unvote(string $user, mixed $key, string $ipHash): void {
 
 /**
  * All rules with at least one vote from a non-blocked user, excluding blocked rules.
- * `votes`: distinct users who taught this exact rule. `genericVotes` (generic rules only): distinct users across all
- * generic rules with the same anchor and selector on any host.
+ * - `votes`: distinct users who taught this exact rule; `accept` / `reject`: how many of them classified it so.
+ * - `action`: the majority classification ('' on a tie or when nobody classified it).
+ * - `generic`: the rule is eligible and at least half of its voters want it used on other sites.
+ * - `genericVotes` (generic rules only): distinct users who want it generic, across all eligible rules with the same
+ *   anchor and selector on any host.
  */
 function exportRules(): array {
-	$rows = q('SELECT r.id, r.rule_key, r.host, r.container, r.hosts, r.selector, r.generic, COUNT(*) AS votes
+	$rows = q('SELECT r.id, r.rule_key, r.host, r.container, r.hosts, r.selector, r.generic AS eligible, COUNT(*) AS votes,
+			SUM(v.action = \'accept\') AS accept, SUM(v.action = \'reject\') AS reject, SUM(v.generic) AS generic_votes
 		FROM rules r
 		JOIN votes v ON v.rule_id = r.id
 		JOIN users u ON u.id = v.user_id AND u.blocked = 0
@@ -164,7 +184,7 @@ function exportRules(): array {
 	$genericVotes = [];
 	foreach (q('SELECT r.container, r.hosts, r.selector, COUNT(DISTINCT v.user_id) AS n
 		FROM rules r
-		JOIN votes v ON v.rule_id = r.id
+		JOIN votes v ON v.rule_id = r.id AND v.generic = 1
 		JOIN users u ON u.id = v.user_id AND u.blocked = 0
 		WHERE r.blocked = 0 AND r.generic = 1
 		GROUP BY r.container, r.hosts, r.selector') as $row) {
@@ -172,6 +192,7 @@ function exportRules(): array {
 	}
 	$out = [];
 	foreach ($rows as $row) {
+		[$votes, $accept, $reject] = [(int) $row['votes'], (int) $row['accept'], (int) $row['reject']];
 		$rule = [
 			'key' => $row['rule_key'],
 			'host' => $row['host'],
@@ -179,8 +200,11 @@ function exportRules(): array {
 			'hosts' => json_decode($row['hosts'], true),
 			'selector' => $row['selector'],
 			'text' => $texts[$row['id']] ?? '',
-			'generic' => (bool) $row['generic'],
-			'votes' => (int) $row['votes'],
+			'action' => $accept > $reject ? 'accept' : ($reject > $accept ? 'reject' : ''),
+			'generic' => $row['eligible'] && 2 * (int) $row['generic_votes'] >= $votes,
+			'votes' => $votes,
+			'accept' => $accept,
+			'reject' => $reject,
 		];
 		if ($rule['generic']) {
 			$rule['genericVotes'] = $genericVotes[json_encode([$row['container'], $row['hosts'], $row['selector']])] ?? 0;

@@ -64,7 +64,7 @@ function byKey(string $key): ?array {
 	return null;
 }
 
-$widget = ['host' => 'widget.test', 'container' => '#cookie-consent', 'hosts' => [], 'selector' => 'div.actions > button:nth-of-type(3)', 'text' => 'Reject all', 'generic' => true];
+$widget = ['host' => 'widget.test', 'container' => '#cookie-consent', 'hosts' => [], 'selector' => 'div.actions > button:nth-of-type(3)', 'text' => 'Reject all', 'generic' => true, 'action' => 'reject'];
 $ip = ipHash('192.0.2.1');
 
 check('rule key matches the JS implementation (src/share.js)', function () {
@@ -78,14 +78,17 @@ check('validation', function () use ($widget, $ip) {
 	throwsApi(fn() => vote(uid(1), ['selector' => null, 'text' => ''] + $widget, $ip), 'no selector or text');
 	throwsApi(fn() => vote(uid(1), ['hosts' => ['a', 'b', 'c', 'd', 'e', 'f']] + $widget, $ip), 'too many hosts');
 	throwsApi(fn() => vote(uid(1), ['selector' => str_repeat('a', 1001)] + $widget, $ip), 'long selector');
-	eq('example.com', normalizeRule(['host' => 'WWW.Example.com'] + $widget)[0], 'host normalized');
+	throwsApi(fn() => vote(uid(1), ['action' => 'click'] + $widget, $ip), 'bad action');
+	eq('example.com', normalizeRule(['host' => 'WWW.Example.com'] + $widget)['host'], 'host normalized');
+	eq('', normalizeRule(['action' => null] + $widget)['action'], 'missing action');
 });
 
 check('generic flag requires a consent-like anchor and a selector', function () use ($widget) {
-	eq(true, normalizeRule($widget)[5], 'cookie container');
-	eq(false, normalizeRule(['container' => 'div.modal'] + $widget)[5], 'non-consent container');
-	eq(true, normalizeRule(['container' => null, 'hosts' => ['#usercentrics-root']] + $widget)[5], 'shadow host anchor');
-	eq(false, normalizeRule(['selector' => null] + $widget)[5], 'text-only rule');
+	eq(true, normalizeRule($widget)['generic'], 'cookie container');
+	eq(false, normalizeRule(['container' => 'div.modal'] + $widget)['generic'], 'non-consent container');
+	eq(true, normalizeRule(['container' => null, 'hosts' => ['#usercentrics-root']] + $widget)['generic'], 'shadow host anchor');
+	eq(false, normalizeRule(['selector' => null] + $widget)['generic'], 'text-only rule');
+	eq(['eligible' => true, 'generic' => false], array_intersect_key(normalizeRule(['generic' => false] + $widget), ['eligible' => 1, 'generic' => 1]), 'user opted out');
 });
 
 check('votes are distinct users; re-voting does not double count', function () use ($widget, $ip) {
@@ -96,6 +99,7 @@ check('votes are distinct users; re-voting does not double count', function () u
 	vote(uid(3), ['text' => 'Odmítnout vše'] + $widget, $ip);
 	$r = byKey($key);
 	eq(3, $r['votes'], 'three users');
+	eq([3, 0, 'reject'], [$r['reject'], $r['accept'], $r['action']], 'action counts');
 	eq('Odmítnout vše', $r['text'], 'most common text');
 	eq(true, $r['generic'], 'generic');
 	eq('widget.test', $r['host'], 'host');
@@ -110,6 +114,35 @@ check('genericVotes add up across hosts with the same banner', function () use (
 	$plain = vote(uid(4), ['host' => 'plain.test', 'container' => 'div.bar', 'generic' => true] + $widget, $ip);
 	eq(false, byKey($plain)['generic'], 'non-consent anchor never generic');
 	eq(false, array_key_exists('genericVotes', byKey($plain)), 'no genericVotes on non-generic');
+});
+
+check('action is the majority; re-voting changes it; ties give no action', function () use ($widget) {
+	$ip = ipHash('192.0.2.2');
+	$key = vote(uid(6), ['host' => 'act.test', 'action' => 'accept'] + $widget, $ip);
+	vote(uid(7), ['host' => 'act.test', 'action' => 'reject'] + $widget, $ip);
+	eq('', byKey($key)['action'], 'tie');
+	vote(uid(8), ['host' => 'act.test', 'action' => 'accept'] + $widget, $ip);
+	eq(['accept', 2, 1], [byKey($key)['action'], byKey($key)['accept'], byKey($key)['reject']], 'majority');
+	vote(uid(8), ['host' => 'act.test', 'action' => 'reject'] + $widget, $ip);
+	eq(['reject', 3], [byKey($key)['action'], byKey($key)['votes']], 'user changed their classification');
+	foreach ([6, 7, 8] as $u) {
+		unvote(uid($u), $key, $ip);
+	}
+});
+
+check('generic is voted: at least half of the voters must want it', function () use ($widget) {
+	$ip = ipHash('192.0.2.3');
+	$key = vote(uid(9), ['host' => 'gen.test'] + $widget, $ip);
+	vote(uid(10), ['host' => 'gen.test', 'generic' => false] + $widget, $ip);
+	eq(true, byKey($key)['generic'], '1 of 2');
+	vote(uid(11), ['host' => 'gen.test', 'generic' => false] + $widget, $ip);
+	eq(false, byKey($key)['generic'], '1 of 3');
+	eq(false, array_key_exists('genericVotes', byKey($key)), 'no genericVotes');
+	// widget.test 1–3, other.test 4 and uid 9 here want it generic; 10 and 11 do not.
+	eq(5, byKey(ruleKey('other.test', '#cookie-consent', [], $widget['selector'], ''))['genericVotes'], 'only opted-in votes count');
+	foreach ([9, 10, 11] as $u) {
+		unvote(uid($u), $key, $ip);
+	}
 });
 
 check('unvote removes the vote; rules without votes disappear', function () use ($widget, $ip) {

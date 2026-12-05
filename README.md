@@ -4,7 +4,8 @@ A Chrome extension that clicks cookie-consent buttons for you, using rules **you
 
 1. Click the toolbar icon (the badge shows **PICK** and a hint appears at the top of the page).
 2. Click the button you want in the cookie banner ("Reject all", "Souhlasím", …). The click still goes through to the page.
-3. From then on that button is clicked automatically.
+3. A bar at the top of the page confirms whether the button **Rejects** or **Accepts** cookies. It is guessed from the button text (in English, Czech, Slovak, German, French, Spanish, Italian, Dutch and Polish); click the other option if the guess is wrong. When there is no guess, the bar stays until you answer.
+4. From then on that button is clicked automatically.
 
 It works inside iframes. For example, the Packeta pickup-point widget on itoner.cz is a `widget.packeta.com` iframe with its own CookieFirst banner.
 
@@ -28,6 +29,7 @@ A rule stores:
 - `selector` – the button, relative to the container. It prefers ids and `data-testid` / `data-selector` / `aria-label`-style attributes, and skips generated class names (`c2123`, `btn-x9f3k2`, `css-…`).
 - `text` – the button's text, used as a fallback when the selector no longer matches.
 - `hosts` – a chain of shadow hosts, for banners rendered in an open shadow DOM.
+- `action` – `reject` or `accept`, what the button does. Your own rules always click what you taught; the action matters for sharing.
 - `generic` – set when the container name looks consent-related. The rule is then also applied on **any** site where that container appears, so teaching one CookieFirst or Eshop-rychle banner covers every site that uses it. You can untick this in the options page.
 
 After a page loads, rules are retried on DOM changes for up to 20 s after the `load` event. Each rule clicks at most once per frame per page load. Teaching a site again replaces its rule for the same banner.
@@ -39,10 +41,14 @@ Rules are stored in `chrome.storage.sync`, so they follow your Chrome profile. H
 Rules are shared between users through a small PHP/MariaDB server (`server/`, running at `cookies.vrana.cz`).
 
 - **Votes.** Every rule you teach is uploaded as your vote. A rule's vote count is the number of different users who taught the same button: same frame host, banner container and selector. Deleting or re-teaching a rule withdraws your vote. For a generic rule, votes from all sites with the same banner and button add up.
+- **Accept or Reject.** Each vote also says whether the button rejects or accepts. A shared rule's action is the majority of its votes (none on a tie).
+- **What to click.** Options → *On sites I haven't taught, click* Reject (default), Accept, or Reject or Accept. With Reject, only rules voted as reject are used and only reject votes count toward the threshold; Accept works the same way. Reject or Accept counts all votes. The preference also drives the autoconsent fallback (opt out or opt in).
+- **Generic.** A shared rule is generic when its banner container looks consent-related **and** at least half of its voters kept *Generic* ticked.
 - **Applying.** Options → *Apply a shared rule once at least N different users taught it* (default 2). Your own rules always win over shared ones.
+- **Existing rules.** Rules taught before sharing existed, or before Accept/Reject, are classified from their text and uploaded at startup and on every sync. A rule whose action can't be guessed is uploaded once you choose Accept or Reject in the options page.
 - **Privacy.**
   - Users are random 128-bit IDs, stored in `chrome.storage.sync`, so your devices count as one user.
-  - An upload contains only the frame host, the container and button selectors, the button text, the generic flag and the ID. The page URL and the top-level site are never sent.
+  - An upload contains only the frame host, the container and button selectors, the button text, Accept/Reject, the generic flag and the ID. The page URL and the top-level site are never sent.
   - Hosts that look private (IP addresses, `localhost`, single-label names, `.local`, `.lan`, `.internal`, …) are never uploaded.
   - The rule list is downloaded as a whole every 6 hours and on "Sync now", so the server never learns which sites you visit.
   - The server stores dates only, never times. It keeps IP addresses only as a keyed hash for one day, for rate limiting.
@@ -55,13 +61,15 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) and a random `ip_secret`.
 4. Requires PHP 8.1+ with `pdo_mysql`.
 
+Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes).
+
 The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Site: same-origin`, and the session cookie is `SameSite=Strict`. The web server's own access logs on vrana.cz are outside this code.
 
 ## UI
 
 - **Toolbar icon**: start or cancel teaching. **Esc** also cancels. The badge shows `PICK` while teaching, `OK` when a rule is saved, `✓` when something was handled on this page, `off` when the site is disabled, and `×` when the page can't be scripted.
 - **Right-click the icon**: forget the rules learned on this site, disable or enable the extension on this site, or open Options.
-- **Options page**: view, edit and delete rules, export and import JSON, autoconsent settings (on/off, reject vs. accept, heuristics) and the list of disabled sites.
+- **Options page**: view, edit and delete rules (including Accept/Reject), export and import JSON, what to click on untaught sites, sharing, the shared rules list, autoconsent settings (on/off, heuristics) and the list of disabled sites.
 
 ## Development
 
@@ -69,7 +77,7 @@ The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Sit
 npm test
 ```
 
-This builds `dist/` and runs `test/e2e.mjs`. The test starts a local server with fixture sites (`shop.test` embedding `widget.test`, and others), loads the extension in a real browser and checks teaching, replay, generic matching, shadow DOM, cancel and re-teaching.
+This builds `dist/`, runs the unit tests in `test/unit.mjs` and then `test/e2e.mjs`. The test starts a local server with fixture sites (`shop.test` embedding `widget.test`, and others), loads the extension in a real browser and checks teaching, replay, generic matching, shadow DOM, cancel and re-teaching.
 
 Branded Chrome ignores `--load-extension`, so the test defaults to **Edge** (`BROWSER=msedge`). Use `BROWSER=chromium` for Playwright's Chromium (`npx playwright install chromium`), or `BROWSER_PATH=…` for any other binary.
 
@@ -80,6 +88,7 @@ Files:
 - `src/content.js` – runs in every frame: the picker, rule replay, and the autoconsent client.
 - `src/background.js` – teaching state, badge, context menu, and the autoconsent backend (rule bundle, main-world eval).
 - `src/selector.js` – turns a clicked element into a rule and resolves a rule back to an element.
+- `src/action.js` – guesses Accept or Reject from a button's text and attributes.
 - `src/rules.js` – storage, host matching, import and export.
 - `src/share.js` – random ID, the vote/unvote upload queue, downloading shared rules, and merging them into replay.
 - `server/` – the PHP API (`public/api.php`), admin (`public/admin.php`), logic (`lib.php`), schema and CLI test.

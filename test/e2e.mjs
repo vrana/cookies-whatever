@@ -132,7 +132,10 @@ await test('teach a button inside a cross-origin iframe', async () => {
 	assert.equal(rule.container, '#cookie-consent');
 	assert.equal(rule.text, 'Reject all');
 	assert.equal(rule.generic, true);
+	assert.equal(rule.action, 'reject', 'guessed from the button text');
 	assert.doesNotMatch(rule.selector, /x9f3k2|q2w7e5/, 'generated classes must not be used');
+	// The confirmation bar is shown in the top frame even though the click was in the iframe.
+	await page.locator('text=Remembered').waitFor();
 	// The click itself went through to the page.
 	assert.equal(await choice(page.frame({ url: /widget\.html/ })), 'reject');
 	assert.equal(await page.locator('text=Click the cookie-banner button').count(), 0, 'hint removed');
@@ -165,6 +168,10 @@ await test('teach a non-generic banner; it does not leak to other sites', async 
 	await waitFor(async () => (await rules()).some((r) => r.host === 'plain.test'), 'plain rule');
 	const rule = (await rules()).find((r) => r.host === 'plain.test');
 	assert.equal(rule.generic, false);
+	assert.equal(rule.action, 'accept', '"OK" is guessed as accept');
+	// Switch it in the confirmation bar.
+	await page.locator('button[data-a=reject]').click();
+	await waitFor(async () => (await rules()).find((r) => r.host === 'plain.test').action === 'reject', 'action switched to reject');
 	await page.reload();
 	await waitFor(() => choice(page.mainFrame()), 'auto-click on plain.test');
 	await page.goto(url('plain2', 'plain.html'));
@@ -209,6 +216,7 @@ await test('re-teaching a site replaces its rule', async () => {
 	await page.locator('[data-choice=accept]').click();
 	await waitFor(async () => (await rules()).some((r) => r.host === 'widget.test' && r.text === 'Accept all'), 'new rule');
 	assert.equal((await rules()).filter((r) => r.host === 'widget.test').length, 1);
+	assert.equal((await rules()).find((r) => r.host === 'widget.test').action, 'accept');
 });
 
 await test('autoconsent fallback initializes without errors', async () => {
@@ -220,6 +228,21 @@ await test('autoconsent fallback initializes without errors', async () => {
 	assert.deepEqual(errors, []);
 	assert.ok(!swLogs.some((l) => /error/i.test(l)), swLogs.join('\n'));
 	await patchSettings(sw, { autoconsent: false });
+});
+
+await test('options page renders rules with their action and saves the preference', async () => {
+	const errors = [];
+	const opts = await context.newPage();
+	opts.on('pageerror', (e) => errors.push(e.message));
+	await opts.goto(new URL('options.html', sw.url()).href);
+	await opts.locator('#rules tr').first().waitFor();
+	assert.equal(await opts.locator('#rules select').count(), (await rules()).length, 'an action select per rule');
+	assert.equal(await opts.locator('#choice').inputValue(), 'reject');
+	await opts.selectOption('#choice', 'any');
+	await waitFor(async () => (await sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings.choice)) === 'any', 'choice saved');
+	await patchSettings(sw, { choice: 'reject' });
+	await opts.close();
+	assert.deepEqual(errors, []);
 });
 
 // ---------- sharing (needs the PHP server) ----------
@@ -254,18 +277,24 @@ if (php) {
 		assert.equal(widget.length, 1, 'the replaced "Reject all" rule was unvoted');
 		assert.equal(widget[0].text, 'Accept all');
 		assert.equal(widget[0].votes, 1);
+		assert.equal(widget[0].action, 'accept');
 		assert.ok(shared.some((r) => r.host === 'shadow.test'), 'shadow rule uploaded');
 		assert.equal(await sw.evaluate(async () => (await chrome.storage.local.get('pending')).pending?.length || 0), 0, 'queue empty');
 	});
 
 	await test('a shared rule applies once it has enough votes', async () => {
-		const { host, container, hosts, selector, text, generic } = ownRule;
-		for (const user of ['b'.repeat(32), 'c'.repeat(32)]) await post('vote', { user, rule: { host, container, hosts, selector, text, generic } });
+		const { host, container, hosts, selector, text, generic, action } = ownRule;
+		for (const user of ['b'.repeat(32), 'c'.repeat(32)]) await post('vote', { user, rule: { host, container, hosts, selector, text, generic, action } });
 		other = await launch();
-		await patchSettings(other.sw, { minVotes: 3 });
+		await patchSettings(other.sw, { minVotes: 3 }); // choice defaults to reject
 		await other.sw.evaluate(() => globalThis.ccSync());
 		await other.page.goto(url('shop', 'shop.html'));
-		const frame = await waitFor(() => other.page.frame({ url: /widget\.html/ }), 'iframe');
+		let frame = await waitFor(() => other.page.frame({ url: /widget\.html/ }), 'iframe');
+		await other.page.waitForTimeout(2000);
+		assert.equal(await choice(frame), null, 'an accept rule is not applied when the user prefers reject');
+		await patchSettings(other.sw, { choice: 'any' });
+		await other.page.reload();
+		frame = await waitFor(() => other.page.frame({ url: /widget\.html/ }), 'iframe');
 		await waitFor(() => choice(frame), 'auto-click by shared rule');
 		assert.equal(await choice(frame), 'accept');
 		const stats = await other.sw.evaluate(async () => (await chrome.storage.local.get('stats')).stats);
@@ -277,6 +306,19 @@ if (php) {
 		await other.page.reload();
 		await other.page.waitForTimeout(2000);
 		assert.equal(await choice(other.page.frame({ url: /widget\.html/ })), null);
+	});
+
+	await test('rules from before Accept/Reject existed are classified and uploaded on sync', async () => {
+		// As stored by the previous version: no action, never uploaded.
+		const legacy = { id: 'legacy1', host: 'legacy.test', topHost: 'legacy.test', container: '#cookie-consent', hosts: [], selector: 'button.deny', text: 'Reject all', generic: false, created: Date.now() };
+		await other.sw.evaluate((r) => chrome.storage.sync.set({ ['r:' + r.id]: r }), legacy);
+		await other.sw.evaluate(() => globalThis.ccSync());
+		const r = await waitFor(async () => (await other.sw.evaluate(async () => (await chrome.storage.sync.get('r:legacy1'))['r:legacy1']))?.shared && true, 'legacy rule shared', 10000);
+		assert.ok(r);
+		const stored = await other.sw.evaluate(async () => (await chrome.storage.sync.get('r:legacy1'))['r:legacy1']);
+		assert.equal(stored.action, 'reject');
+		const shared = (await sharedRules()).find((x) => x.host === 'legacy.test');
+		assert.equal(shared?.action, 'reject');
 	});
 
 	await test('deleting an own rule withdraws the vote', async () => {

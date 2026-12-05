@@ -104,6 +104,8 @@ if ($onlyBlocked) {
 }
 $rules = q('SELECT r.id, r.host, r.container, r.hosts, r.selector, r.generic, r.blocked, r.created,
 		COALESCE(SUM(uu.blocked = 0), 0) AS votes, COUNT(v.user_id) AS all_votes,
+		COALESCE(SUM(uu.blocked = 0 AND v.action = \'accept\'), 0) AS accept, COALESCE(SUM(uu.blocked = 0 AND v.action = \'reject\'), 0) AS reject,
+		COALESCE(SUM(uu.blocked = 0 AND v.generic = 1), 0) AS generic_votes,
 		GROUP_CONCAT(CONCAT(v.user_id, \':\', uu.blocked) ORDER BY v.created SEPARATOR \',\') AS voters,
 		(SELECT text FROM votes WHERE rule_id = r.id GROUP BY text ORDER BY COUNT(*) DESC LIMIT 1) AS text
 	FROM rules r
@@ -144,7 +146,7 @@ if ($user !== '') {
 }
 ?>
 <table>
-	<thead><tr><th>#</th><th>Host</th><th>Container</th><th>Selector</th><th>Text</th><th>Generic</th><th>Votes</th><th>Voters</th><th>Created</th><th></th></tr></thead>
+	<thead><tr><th>#</th><th>Host</th><th>Container</th><th>Selector</th><th>Text</th><th title="Accept / reject votes">Action</th><th title="Voters wanting it on other sites (only for consent-like containers)">Generic</th><th>Votes</th><th>Voters</th><th>Created</th><th></th></tr></thead>
 	<tbody>
 	<?php foreach ($rules as $r) {
 		$shadow = json_decode($r['hosts'], true) ?: [];
@@ -160,14 +162,15 @@ if ($user !== '') {
 			<td><code><?= h($r['container']) ?></code><?= $shadow ? '<br>shadow: <code>' . h(implode(' » ', $shadow)) . '</code>' : '' ?></td>
 			<td><code><?= h($r['selector']) ?></code></td>
 			<td><?= h($r['text']) ?></td>
-			<td><?= $r['generic'] ? 'yes' : '' ?></td>
+			<td><?= (int) $r['accept'] ? 'accept ' . (int) $r['accept'] : '' ?><?= (int) $r['accept'] && (int) $r['reject'] ? ', ' : '' ?><?= (int) $r['reject'] ? 'reject ' . (int) $r['reject'] : '' ?></td>
+			<td><?= $r['generic'] ? (int) $r['generic_votes'] . ' of ' . (int) $r['votes'] : 'n/a' ?></td>
 			<td><?= (int) $r['votes'] ?><?= $r['all_votes'] != $r['votes'] ? ' <small>(' . (int) $r['all_votes'] . ' incl. blocked)</small>' : '' ?></td>
 			<td><?= implode(' ', $voters) ?></td>
 			<td><?= h($r['created']) ?></td>
 			<td><?= $r['blocked'] ? button('unblock_rule', (string) $r['id'], 'Unblock') : button('block_rule', (string) $r['id'], 'Block') ?></td>
 		</tr>
 	<?php } ?>
-	<?php if (!$rules) echo '<tr><td colspan="10">No rules.</td></tr>'; ?>
+	<?php if (!$rules) echo '<tr><td colspan="11">No rules.</td></tr>'; ?>
 	</tbody>
 </table>
 </body>

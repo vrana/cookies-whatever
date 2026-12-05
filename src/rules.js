@@ -2,8 +2,8 @@
 // usage stats in chrome.storage.local (sync has tight write quotas).
 
 export const DEFAULT_SETTINGS = {
+	choice: 'reject', // what to click from shared rules and the autoconsent fallback: 'reject' | 'accept' | 'any'
 	autoconsent: true, // DuckDuckGo autoconsent fallback for sites without a rule
-	autoAction: 'optOut', // 'optOut' | 'optIn'
 	heuristics: false, // autoconsent heuristic detection of unknown banners
 	disabledSites: [], // top-level hosts where nothing runs
 	share: true, // upload own rules as votes
@@ -24,7 +24,10 @@ export function hostMatches(ruleHost, host) {
 
 export async function getSettings() {
 	const { settings } = await chrome.storage.sync.get('settings');
-	return { ...DEFAULT_SETTINGS, ...settings };
+	const { autoAction, ...rest } = settings || {};
+	// Before `choice` existed, autoAction 'optIn' meant the user prefers accepting.
+	const migrated = rest.choice || autoAction !== 'optIn' ? {} : { choice: 'accept' };
+	return { ...DEFAULT_SETTINGS, ...migrated, ...rest };
 }
 
 export async function setSettings(patch) {

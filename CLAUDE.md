@@ -7,7 +7,7 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 ## Commands
 
 - `npm run build`: esbuild bundles `src/` into `dist/`, copies autoconsent's `rules.json` and `compact-rules.json` into `dist/autoconsent/`, and generates the PNG icons in code (`build.mjs`, no image assets). Load `dist/` unpacked in Chrome.
-- `npm test`: builds, then runs `test/e2e.mjs`. This is one script, not a test runner, so you can't pick individual tests. To run a subset, comment out `test(...)` blocks or run `node test/e2e.mjs` directly after a build.
+- `npm test`: builds, runs `test/unit.mjs` (pure functions, no browser), then `test/e2e.mjs`. This is one script, not a test runner, so you can't pick individual tests. To run a subset, comment out `test(...)` blocks or run `node test/e2e.mjs` directly after a build.
   - `test/e2e.mjs` defaults to **Edge** (`BROWSER=msedge`) because branded Chrome ignores `--load-extension`. Other options are `BROWSER=chromium` (Playwright's Chromium) and `BROWSER_PATH=<exe>`. `HEADED=1` shows the browser window.
   - The test serves `test/fixtures/` on a random port and maps `*.test` to 127.0.0.1 with `--host-resolver-rules`. That makes `shop.test` and `widget.test` different sites. Rules are keyed by hostname and ignore the port, so fixtures need distinct hostnames, not distinct ports.
   - The test can't click the toolbar icon. It starts teaching by calling `globalThis.ccArm()` in the service worker, a hook defined in `background.js`.
@@ -19,13 +19,14 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 ## Architecture
 
 **Messaging.** `content.js` runs at `document_start` in every frame (`all_frames`, `match_about_blank`, `match_origin_as_fallback`). It talks to `background.js` over `chrome.runtime` messages of two kinds:
-- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:picked`, `cc:cancel` and `cc:hit` from content; `cc:arm` and `cc:disarm` broadcast from the background.
+- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:picked`, `cc:cancel`, `cc:hit` and `cc:setAction` from content; `cc:arm` and `cc:disarm` broadcast from the background; `cc:saved` sent from the background to the top frame (frameId 0).
 - Any other type belongs to the autoconsent protocol. Content sends `init`, `eval`, `autoconsentDone` and similar. The background replies with `initResp` and `evalResp`, sent back to the exact `frameId`.
 
 **Teaching.**
 - The background tracks the "armed" state per tab in `chrome.storage.session`, because the service worker can be stopped at any time.
 - Arming broadcasts `cc:arm` to all frames, including cross-origin iframes. If no frame answers (the tab was open before the extension was installed), the background injects `content.js` with `executeScript` and tries again.
 - The picker's capture-phase click listener does **not** call `preventDefault`. It builds the rule synchronously, before the page's own handler removes the banner.
+- The rule's `action` (`reject`, `accept` or `''` when unknown) is guessed by `guessAction()` in `src/action.js` from the button text, then from its attributes. After saving, the background sends `cc:saved` to the top frame, which shows a shadow-DOM bar to confirm or switch it (`cc:setAction`). The bar never auto-closes while the action is `''`.
 
 **Rules** (`src/selector.js`, `src/rules.js`).
 - `host` is the host of the **frame** where the click happened, not the top page. That is how a `widget.packeta.com` rule works on every shop that embeds the widget. `topHost` is only informational.
@@ -44,7 +45,7 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 
 **Autoconsent integration.**
 - The background decides `enabled` in `initResp`. Autoconsent is disabled in a frame when the frame's host already has a user rule, when teaching is armed, or when the site is on the disabled list. That is how user rules win.
-- `optOut` uses `filterCompactRules`; `optIn` uses the full `rules.json`.
+- The setting `choice` (`reject` | `accept` | `any`) picks `optIn` for accept, otherwise `optOut`. `optOut` uses `filterCompactRules`; `optIn` uses the full `rules.json`. The old `autoAction` setting is migrated in `getSettings()`.
 - Eval rules run as `evalSnippets[snippetId]` in the MAIN world through `chrome.scripting.executeScript`. `node_modules/@duckduckgo/autoconsent/dist/addon-mv3/` contains the upstream reference implementation of this protocol.
 
 **Shared rules** (`src/share.js`, `server/`).
@@ -52,13 +53,16 @@ Cookies Whatever is a Chrome MV3 extension. The user clicks the toolbar icon and
 - **Uploading.** Uploads are driven entirely by `chrome.storage.onChanged` on `r:*` keys (`onStorageChanged`), not by the code paths that teach, delete or edit rules:
   - a new or changed rule is voted for
   - when a rule marked `shared` is removed or its key changes, the old key is unvoted.
+  - a vote carries `action` and `generic`; a change of either re-votes. Only rules with an action are shareable.
+  - `syncNow()` (startup, alarm, "Sync now", `ccSync`) first runs `migrateActions()` (guesses `action` for rules stored without one) and `queueUnshared()` (votes for rules not yet `shared`), then flushes and downloads.
   - Ops are queued in `chrome.storage.local` under `pending`. A vote and an unvote for the same key that are both still queued cancel out. After a successful vote the rule gets `shared: true`; that write changes nothing in the key, so it does not trigger another vote.
 - **Downloading.** The whole list is fetched (an `alarms` sync every 6 h, plus "Sync now") into `chrome.storage.local` under `shared`.
 - **Merging.** `rulesFor()` in the background merges the user's own rules with `applicableShared()`:
-  - a shared rule for the frame's host applies when `votes ≥ minVotes` and the user has no own rule for that host
-  - a shared generic rule applies when `genericVotes ≥ minVotes` and the user has no own rule with the same anchor.
+  - a shared rule for the frame's host applies when `effectiveVotes(rule, choice) ≥ minVotes` (for `reject`/`accept`: the votes for that action, only if it is the majority action; for `any`: all votes) and the user has no own rule for that host
+  - a shared generic rule applies when `genericVotes ≥ minVotes`, its action matches `choice` (unless `any`), and the user has no own rule with the same anchor.
   - Shared rules get the id `s:<key>`. A qualifying shared rule also disables autoconsent in that frame.
-- **Server side.** The server forces `generic` to false unless the anchor matches `BANNER_WORDS`; the PHP copy of that list must stay in sync with `src/selector.js`. Blocked rules and votes from blocked users are excluded in `exportRules()`.
+- **Server side.** `rules.generic` means the anchor matches `BANNER_WORDS` (eligible); the PHP copy of that list must stay in sync with `src/selector.js`. Each vote stores its own `action` and `generic`. `exportRules()` exports the majority action (`''` on a tie) with `accept`/`reject` counts, and `generic` = eligible and at least half the voters want it. Blocked rules and votes from blocked users are excluded.
+- **Schema changes** go into `server/schema.sql` and also into a new numbered script in `server/migrations/` for the deployed database.
 - **Messages from the options page.** `cc:syncNow` and `cc:newUserId` are accepted only from `options.html`, which has no content-script frame.
 
 ## Repo conventions

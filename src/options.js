@@ -1,5 +1,5 @@
 import { deleteRules, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
-import { getShared, getUserId } from './share.js';
+import { effectiveVotes, getShared, getUserId } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +25,7 @@ async function renderRules() {
 	const tbody = $('rules');
 	tbody.replaceChildren();
 	if (!shown.length) {
-		tbody.append(el('tr', {}, el('td', { colSpan: 10, className: 'empty', textContent: rules.length ? 'No match.' : 'No rules yet.' })));
+		tbody.append(el('tr', {}, el('td', { colSpan: 11, className: 'empty', textContent: rules.length ? 'No match.' : 'No rules yet.' })));
 		return;
 	}
 	for (const r of shown) {
@@ -38,6 +38,15 @@ async function renderRules() {
 			});
 			return el('td', {}, input);
 		};
+		const action = el('select', { className: r.action ? '' : 'unset', title: r.action ? '' : 'Choose Accept or Reject to share this rule' });
+		if (!r.action) action.append(el('option', { value: '', textContent: '?' }));
+		action.append(el('option', { value: 'reject', textContent: 'Reject' }), el('option', { value: 'accept', textContent: 'Accept' }));
+		action.value = r.action || '';
+		action.addEventListener('change', async () => {
+			r.action = action.value;
+			await saveRule(r);
+			status('Saved');
+		});
 		const generic = el('input', { type: 'checkbox', checked: !!r.generic });
 		generic.addEventListener('change', async () => {
 			r.generic = generic.checked;
@@ -60,10 +69,11 @@ async function renderRules() {
 				edit('container'),
 				edit('selector'),
 				edit('text'),
+				el('td', {}, action),
 				el('td', { title: hosts }, generic),
 				el('td', {
 					textContent: r.shared ? '✓' : '',
-					title: r.shared ? 'Uploaded as your vote' : 'Not uploaded (sharing off, private host, or pending)',
+					title: r.shared ? 'Uploaded as your vote' : 'Not uploaded (sharing off, no Accept/Reject chosen, private host, or pending)',
 				}),
 				el('td', { className: 'num', textContent: s.hits || 0 }),
 				el('td', { className: 'num', textContent: fmtDate(s.lastUsed) }),
@@ -76,7 +86,7 @@ async function renderRules() {
 async function renderSettings() {
 	const s = await getSettings();
 	$('autoconsent').checked = s.autoconsent;
-	$('autoAction').value = s.autoAction;
+	$('choice').value = s.choice;
 	$('heuristics').checked = s.heuristics;
 	$('share').checked = s.share;
 	$('useShared').checked = s.useShared;
@@ -97,7 +107,7 @@ async function renderSettings() {
 }
 
 $('autoconsent').addEventListener('change', (e) => setSettings({ autoconsent: e.target.checked }).then(() => status('Saved')));
-$('autoAction').addEventListener('change', (e) => setSettings({ autoAction: e.target.value }).then(() => status('Saved')));
+$('choice').addEventListener('change', (e) => setSettings({ choice: e.target.value }).then(() => status('Saved')));
 $('heuristics').addEventListener('change', (e) => setSettings({ heuristics: e.target.checked }).then(() => status('Saved')));
 $('filter').addEventListener('input', renderRules);
 $('share').addEventListener('change', (e) => setSettings({ share: e.target.checked }).then(() => status('Saved')));
@@ -149,7 +159,9 @@ $('newId').addEventListener('click', async () => {
 
 async function renderShared() {
 	const [{ rules = [], fetched, error, tried }, settings] = await Promise.all([getShared(), getSettings()]);
-	const applies = (r) => r.votes >= settings.minVotes || (r.generic && (r.genericVotes || 0) >= settings.minVotes);
+	const applies = (r) =>
+		effectiveVotes(r, settings.choice) >= settings.minVotes ||
+		(r.generic && (r.genericVotes || 0) >= settings.minVotes && (settings.choice === 'any' || r.action === settings.choice));
 	let info = 'Shared rules are off.';
 	if (settings.useShared) {
 		info = fetched
@@ -163,7 +175,7 @@ async function renderShared() {
 	$('sharedCount').textContent = q ? `${shown.length} of ${rules.length}` : '';
 	const tbody = $('shared');
 	tbody.replaceChildren();
-	if (!shown.length) tbody.append(el('tr', {}, el('td', { colSpan: 7, className: 'empty', textContent: 'No shared rules.' })));
+	if (!shown.length) tbody.append(el('tr', {}, el('td', { colSpan: 8, className: 'empty', textContent: 'No shared rules.' })));
 	for (const r of shown.slice(0, 500)) {
 		const shadow = r.hosts?.length ? ` (shadow: ${r.hosts.join(' » ')})` : '';
 		tbody.append(
@@ -174,6 +186,7 @@ async function renderShared() {
 				el('td', {}, el('code', { textContent: (r.container || '') + shadow })),
 				el('td', {}, el('code', { textContent: r.selector || '' })),
 				el('td', { textContent: r.text }),
+				el('td', { textContent: [r.reject && `reject ${r.reject}`, r.accept && `accept ${r.accept}`].filter(Boolean).join(', ') }),
 				el('td', { textContent: r.generic ? `yes (${r.genericVotes} across sites)` : '' }),
 				el('td', { className: 'num', textContent: r.votes }),
 				el('td', { textContent: applies(r) ? '✓' : '' }),
