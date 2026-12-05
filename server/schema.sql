@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS votes (
 	rule_id INT UNSIGNED NOT NULL,
 	user_id CHAR(32) NOT NULL,
 	text VARCHAR(80) NOT NULL DEFAULT '', -- button text as this user saw it (language varies)
-	action VARCHAR(8) NOT NULL DEFAULT '', -- 'accept' or 'reject', as this user classified the button
+	action ENUM('', 'accept', 'reject') NOT NULL DEFAULT '', -- as this user classified the button; '' when unknown
 	generic TINYINT NOT NULL DEFAULT 0, -- this user wants it applied on other sites with the same banner
 	created DATE NOT NULL,
 	PRIMARY KEY (rule_id, user_id),
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE TABLE IF NOT EXISTS rate (
 	ip_hash CHAR(64) NOT NULL, -- HMAC of the IP with config ip_secret; rows from previous days are deleted
 	day DATE NOT NULL,
-	kind VARCHAR(8) NOT NULL, -- 'write' or 'user'
+	kind ENUM('write', 'user') NOT NULL, -- rateLimit() in lib.php
 	n INT UNSIGNED NOT NULL DEFAULT 0,
 	PRIMARY KEY (ip_hash, day, kind)
 ) ENGINE=InnoDB DEFAULT CHARSET=ascii;

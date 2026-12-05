@@ -172,7 +172,7 @@ function nextJson(array $next): ?string {
 	return $next ? json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null;
 }
 
-/** Increment a per-IP daily counter; throws when over the limit. */
+/** Increment a per-IP daily counter; throws when over the limit. `$kind` is a value of the rate.kind ENUM. */
 function rateLimit(string $ipHash, string $kind, int $limit): void {
 	q('DELETE FROM rate WHERE day < CURDATE()');
 	$n = (int) q('SELECT n FROM rate WHERE ip_hash = ? AND day = CURDATE() AND kind = ?', [$ipHash, $kind])->fetchColumn();

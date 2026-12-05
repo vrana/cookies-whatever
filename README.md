@@ -71,7 +71,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) a random `ip_secret`, and `report_email` / `admin_url` for report emails (PHP `mail()`).
 4. Requires PHP 8.1+ with `pdo_mysql`.
 
-Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes, `002-rule-next-steps.sql` adds the further steps of multi-step rules, `003-reports.sql` adds reports of wrong rules).
+Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes, `002-rule-next-steps.sql` adds the further steps of multi-step rules, `003-reports.sql` adds reports of wrong rules, `004-enums.sql` turns `votes.action` and `rate.kind` into ENUMs).
 
 The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Site: same-origin`, and the session cookie is `SameSite=Strict`. The web server's own access logs on vrana.cz are outside this code.
 
