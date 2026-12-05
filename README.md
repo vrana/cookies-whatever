@@ -98,3 +98,7 @@ Files:
 - `src/share.js` – random ID, the vote/unvote upload queue, downloading shared rules, and merging them into replay.
 - `server/` – the PHP API (`public/api.php`), admin (`public/admin.php`), logic (`lib.php`), schema and CLI test.
 - `src/options.*` – the options page.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled [autoconsent](https://github.com/duckduckgo/autoconsent) code and rules stay under MPL-2.0; its license is copied to `dist/autoconsent/LICENSE`.
