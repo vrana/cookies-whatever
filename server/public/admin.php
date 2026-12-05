@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Admin for shared rules: block single rules or all votes of a user.
+// Admin for shared rules: block single rules or all votes of a user, dismiss reports of rules that are fine.
 
 require __DIR__ . '/../lib.php';
 
@@ -39,6 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			'unblock_rule' => q('UPDATE rules SET blocked = 0 WHERE id = ?', [$id]),
 			'block_user' => q('UPDATE users SET blocked = 1 WHERE id = ?', [$id]),
 			'unblock_user' => q('UPDATE users SET blocked = 0 WHERE id = ?', [$id]),
+			'dismiss_reports' => q('UPDATE reports SET dismissed = 1 WHERE rule_id = ?', [$id]),
 			'note_user' => q('UPDATE users SET note = ? WHERE id = ?', [mb_substr((string) ($_POST['note'] ?? ''), 0, 255), $id]),
 			'logout' => session_destroy(),
 			default => null,
@@ -90,6 +91,8 @@ function button(string $action, string $id, string $label): string {
 $host = trim((string) ($_GET['host'] ?? ''));
 $user = trim((string) ($_GET['user'] ?? ''));
 $onlyBlocked = !empty($_GET['blocked']);
+$onlyReported = !empty($_GET['reported']);
+$ruleId = (int) ($_GET['id'] ?? 0);
 
 $where = [];
 $params = [];
@@ -104,6 +107,16 @@ if ($user !== '') {
 if ($onlyBlocked) {
 	$where[] = 'r.blocked = 1';
 }
+// Open reports of non-blocked users, per rule and reason.
+$openReports = 'SELECT p.rule_id, p.reason, COUNT(*) AS n FROM reports p JOIN users pu ON pu.id = p.user_id AND pu.blocked = 0
+	WHERE p.dismissed = 0 GROUP BY p.rule_id, p.reason';
+if ($onlyReported) {
+	$where[] = 'r.blocked = 0 AND r.id IN (SELECT rule_id FROM (' . $openReports . ') o)';
+}
+if ($ruleId) {
+	$where[] = 'r.id = ?';
+	$params[] = $ruleId;
+}
 $rules = q('SELECT r.id, r.host, r.container, r.hosts, r.selector, r.next, r.generic, r.blocked, r.created,
 		COALESCE(SUM(uu.blocked = 0), 0) AS votes, COUNT(v.user_id) AS all_votes,
 		COALESCE(SUM(uu.blocked = 0 AND v.action = \'accept\'), 0) AS accept, COALESCE(SUM(uu.blocked = 0 AND v.action = \'reject\'), 0) AS reject,
@@ -117,18 +130,24 @@ $rules = q('SELECT r.id, r.host, r.container, r.hosts, r.selector, r.next, r.gen
 	GROUP BY r.id
 	ORDER BY r.id DESC
 	LIMIT 500', $params)->fetchAll();
+$reports = [];
+foreach (q($openReports) as $row) {
+	$reports[$row['rule_id']][$row['reason']] = (int) $row['n'];
+}
 $stats = q('SELECT (SELECT COUNT(*) FROM rules) AS rules, (SELECT COUNT(*) FROM rules WHERE blocked = 1) AS blocked_rules,
+	(SELECT COUNT(DISTINCT p.rule_id) FROM reports p JOIN rules pr ON pr.id = p.rule_id AND pr.blocked = 0 JOIN users pu ON pu.id = p.user_id AND pu.blocked = 0 WHERE p.dismissed = 0) AS reported,
 	(SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM users WHERE blocked = 1) AS blocked_users')->fetch();
 ?>
 <div class="bar">
 	<h1 style="margin:0">Cookies Whatever admin</h1>
-	<span><?= (int) $stats['rules'] ?> rules (<?= (int) $stats['blocked_rules'] ?> blocked), <?= (int) $stats['users'] ?> users (<?= (int) $stats['blocked_users'] ?> blocked)</span>
+	<span><?= (int) $stats['rules'] ?> rules (<?= (int) $stats['blocked_rules'] ?> blocked), <?= (int) $stats['users'] ?> users (<?= (int) $stats['blocked_users'] ?> blocked), <a href="?reported=1"><?= (int) $stats['reported'] ?> reported</a></span>
 	<?= button('logout', '', 'Log out') ?>
 </div>
 <form method="get" class="bar">
 	<input name="host" value="<?= h($host) ?>" placeholder="host contains…">
 	<input name="user" value="<?= h($user) ?>" placeholder="user id" size="34">
 	<label><input type="checkbox" name="blocked" value="1"<?= $onlyBlocked ? ' checked' : '' ?>> only blocked</label>
+	<label><input type="checkbox" name="reported" value="1"<?= $onlyReported ? ' checked' : '' ?>> only reported</label>
 	<button>Filter</button> <a href="<?= h($self) ?>">reset</a>
 </form>
 <?php
@@ -148,7 +167,7 @@ if ($user !== '') {
 }
 ?>
 <table>
-	<thead><tr><th>#</th><th>Host</th><th>Container</th><th>Selector</th><th>Text</th><th title="Accept / reject votes">Action</th><th title="Voters wanting it on other sites (only for consent-like containers)">Generic</th><th>Votes</th><th>Voters</th><th>Created</th><th></th></tr></thead>
+	<thead><tr><th>#</th><th>Host</th><th>Container</th><th>Selector</th><th>Text</th><th title="Accept / reject votes">Action</th><th title="Voters wanting it on other sites (only for consent-like containers)">Generic</th><th>Votes</th><th>Voters</th><th title="Open reports from users; <?= REPORTS_TO_HIDE ?> or more hide the rule until you block it or dismiss them">Reports</th><th>Created</th><th></th></tr></thead>
 	<tbody>
 	<?php foreach ($rules as $r) {
 		$shadow = json_decode($r['hosts'], true) ?: [];
@@ -170,11 +189,17 @@ if ($user !== '') {
 			<td><?= $r['generic'] ? (int) $r['generic_votes'] . ' of ' . (int) $r['votes'] : 'n/a' ?></td>
 			<td><?= (int) $r['votes'] ?><?= $r['all_votes'] != $r['votes'] ? ' <small>(' . (int) $r['all_votes'] . ' incl. blocked)</small>' : '' ?></td>
 			<td><?= implode(' ', $voters) ?></td>
+			<td><?php
+				$open = $reports[$r['id']] ?? [];
+				$list = implode(', ', array_map(fn($reason, $n) => '<span title="' . h(REPORT_REASONS[$reason]) . '">' . h($reason) . " $n</span>", array_keys($open), $open));
+				echo array_sum($open) >= REPORTS_TO_HIDE ? "<b>$list</b> (hidden)" : $list;
+				if ($open) echo ' ' . button('dismiss_reports', (string) $r['id'], 'Dismiss');
+			?></td>
 			<td><?= h($r['created']) ?></td>
 			<td><?= $r['blocked'] ? button('unblock_rule', (string) $r['id'], 'Unblock') : button('block_rule', (string) $r['id'], 'Block') ?></td>
 		</tr>
 	<?php } ?>
-	<?php if (!$rules) echo '<tr><td colspan="11">No rules.</td></tr>'; ?>
+	<?php if (!$rules) echo '<tr><td colspan="12">No rules.</td></tr>'; ?>
 	</tbody>
 </table>
 </body>

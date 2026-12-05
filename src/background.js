@@ -1,7 +1,8 @@
 import { evalSnippets, filterCompactRules } from '@duckduckgo/autoconsent';
 import { getRules, getSettings, hostMatches, newId, normHost, pickOwn, preferredAction, recordHit, replacedBy, saveRule, setSettings, deleteRules } from './rules.js';
-import { applicableShared, flush, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, syncShared } from './share.js';
+import { applicableShared, flush, getReported, getShared, getUserId, newUserId, onStorageChanged, queueUnshared, REPORT_REASONS, reportShared, syncShared, unreport } from './share.js';
 import { actionOfSteps, guessAction } from './action.js';
+import { autoconsentIssueUrl } from './issue.js';
 
 // ---------- badge ----------
 
@@ -50,9 +51,41 @@ async function refreshBadge(tabId) {
 	const action = !disabled && ACTION_ICONS[done?.action] ? done.action : null;
 	await setIcon(tabId, action);
 	if (await isArmed(tabId)) return setBadge(tabId, 'pick'); // armed while the icon was being set
+	if (tab.active) refreshMenu(tab, done);
 	// The icon shows a known action; the ✓ badge covers clicks whose action is unknown.
 	return setBadge(tabId, disabled ? 'off' : action ? '' : done ? 'done' : '');
 }
+
+/**
+ * The two report menu items for the page's last click: `report` (a shared rule, to our server) and `reportDdg`
+ * (the autoconsent fallback, a GitHub issue). `ddg` says whether autoconsent ran on the page at all.
+ */
+function reportMenuItems(done, ddg) {
+	const hidden = { visible: false };
+	if (done?.shared) return { report: { visible: true, enabled: true, title: 'Report a wrong click by a shared rule' }, reportDdg: hidden };
+	if (done?.by === 'own') return { report: { visible: true, enabled: false, title: 'Clicked by your own rule: use Forget to change it' }, reportDdg: hidden };
+	if (done?.by === 'autoconsent') return { report: hidden, reportDdg: { visible: true, title: 'Report a wrong click by DuckDuckGo autoconsent…' } };
+	if (ddg) return { report: hidden, reportDdg: { visible: true, title: 'Report a cookie popup DuckDuckGo autoconsent missed…' } };
+	return { report: { visible: true, enabled: false, title: 'No shared rule clicked on this page' }, reportDdg: hidden };
+}
+
+/** The menu is global, so it follows the active tab. */
+async function refreshMenu(tab, done) {
+	done ??= (await chrome.storage.session.get('done:' + tab.id))['done:' + tab.id];
+	const settings = await getSettings();
+	const ddg = settings.autoconsent && !!hostOf(tab.url) && /^https?:/.test(tab.url) && !isDisabled(settings, tab.url);
+	for (const [id, props] of Object.entries(reportMenuItems(done, ddg))) {
+		chrome.contextMenus.update(id, props, () => void chrome.runtime.lastError);
+	}
+}
+
+async function refreshActiveMenu() {
+	const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+	if (tab) await refreshMenu(tab);
+}
+
+chrome.tabs.onActivated.addListener(() => refreshActiveMenu().catch(() => {}));
+chrome.windows?.onFocusChanged.addListener(() => refreshActiveMenu().catch(() => {}));
 
 // ---------- state ----------
 
@@ -175,7 +208,7 @@ async function finishTeaching(tabId) {
 	await deleteRules(replacedBy(rule, await getRules()).map((r) => r.id));
 	await saveRule(rule);
 	// The icon shows Reject or Accept; without a guess, "OK" until the user answers in the bar.
-	if (rule.action) await markDone(tabId, rule.action);
+	if (rule.action) await markDone(tabId, rule.action, rule.id);
 	else await flashBadge(tabId, 'saved');
 	// Ask Accept or Reject only when it could not be guessed (needed for sharing); the bar lives in the top frame.
 	const last = next.length ? next[next.length - 1] : first;
@@ -260,7 +293,9 @@ async function rulesFor(host, settings) {
 	const picked = pickOwn(own, settings.choice);
 	const mine = picked.filter((r) => hostMatches(r.host, host));
 	const generic = picked.filter((r) => r.generic && !hostMatches(r.host, host));
-	const shared = settings.useShared ? applicableShared((await getShared()).rules, host, own, settings.minVotes, settings.choice) : [];
+	const shared = settings.useShared
+		? applicableShared((await getShared()).rules, host, own, settings.minVotes, settings.choice, await getReported())
+		: [];
 	return { mine, rules: [...mine, ...generic, ...shared], sharedForHost: shared.filter((r) => hostMatches(r.host, host)) };
 }
 
@@ -274,19 +309,42 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 		chrome.contextMenus.create({ id: 'pick', title: 'Teach: click the cookie button on this page', contexts: ['action'] });
 		chrome.contextMenus.create({ id: 'forget', title: 'Forget rules learned on this site', contexts: ['action'] });
 		chrome.contextMenus.create({ id: 'toggle', title: 'Disable / enable on this site', contexts: ['action'] });
+		const items = reportMenuItems(null, false);
+		chrome.contextMenus.create({ id: 'report', contexts: ['action'], ...items.report });
+		for (const [reason, title] of Object.entries(REPORT_REASONS)) {
+			chrome.contextMenus.create({ id: 'report:' + reason, parentId: 'report', title, contexts: ['action'] });
+		}
+		chrome.contextMenus.create({ id: 'reportDdg', contexts: ['action'], title: 'Report to DuckDuckGo autoconsent…', ...items.reportDdg });
+		refreshActiveMenu().catch(() => {});
 	});
 });
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+chrome.contextMenus.onClicked.addListener((info, tab) => onMenu(String(info.menuItemId), tab).catch((e) => console.warn(e)));
+
+// For tests: the context menu can't be opened by the test.
+globalThis.ccMenu = async (menuItemId, tabId) => onMenu(menuItemId, await chrome.tabs.get(tabId));
+
+async function onMenu(menuItemId, tab) {
 	const host = hostOf(tab.url);
-	if (info.menuItemId === 'pick') return arm(tab.id);
-	if (info.menuItemId === 'forget') {
+	if (menuItemId.startsWith('report:')) {
+		const done = (await chrome.storage.session.get('done:' + tab.id))['done:' + tab.id];
+		if (!done?.shared) return flashBadge(tab.id, 'fail');
+		await reportShared(done.shared, menuItemId.slice('report:'.length));
+		return flashBadge(tab.id, 'saved');
+	}
+	if (menuItemId === 'reportDdg' && host) {
+		const done = (await chrome.storage.session.get('done:' + tab.id))['done:' + tab.id];
+		const url = autoconsentIssueUrl(host, done, { version: chrome.runtime.getManifest().version, browser: navigator.userAgent });
+		return chrome.tabs.create({ url, index: tab.index + 1 });
+	}
+	if (menuItemId === 'pick') return arm(tab.id);
+	if (menuItemId === 'forget') {
 		const rules = await getRules();
 		const ids = rules.filter((r) => hostMatches(r.host, host) || r.topHost === host).map((r) => r.id);
 		await deleteRules(ids);
 		return flashBadge(tab.id, ids.length ? 'saved' : 'fail');
 	}
-	if (info.menuItemId === 'toggle' && host) {
+	if (menuItemId === 'toggle' && host) {
 		const settings = await getSettings();
 		const disabledSites = settings.disabledSites.includes(host)
 			? settings.disabledSites.filter((s) => s !== host)
@@ -294,7 +352,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 		await setSettings({ disabledSites });
 		return refreshBadge(tab.id);
 	}
-});
+}
 
 // ---------- autoconsent backend ----------
 
@@ -351,9 +409,20 @@ async function autoconsentEval(msg, sender) {
 	sendToFrame(tabId, frameId, { id: msg.id, type: 'evalResp', result });
 }
 
-/** Something was clicked on this page; action is 'accept', 'reject' or '' (unknown). Cleared on navigation. */
-async function markDone(tabId, action) {
-	await chrome.storage.session.set({ ['done:' + tabId]: { action: action || '' } });
+/**
+ * Something was clicked on this page; action is 'accept', 'reject' or '' (unknown). Cleared on navigation.
+ * `by` is who clicked: a rule id ('s:<key>' for a shared rule) or 'autoconsent'.
+ * Stored: `by` as 'shared' | 'own' | 'autoconsent' (the last click), and `shared`, the key of the last shared rule
+ * that clicked here, for "Report a wrong click". For autoconsent also `cmp` (its rule name) and `cosmetic`,
+ * for the GitHub issue.
+ */
+async function markDone(tabId, action, by = '', autoconsent = {}) {
+	const key = 'done:' + tabId;
+	by = String(by);
+	const shared = by.startsWith('s:') ? by.slice(2) : (await chrome.storage.session.get(key))[key]?.shared;
+	const done = { action: action || '', by: by === 'autoconsent' ? 'autoconsent' : by.startsWith('s:') ? 'shared' : 'own' };
+	if (done.by === 'autoconsent') Object.assign(done, autoconsent);
+	await chrome.storage.session.set({ [key]: { ...done, ...(shared && { shared }) } });
 	await refreshBadge(tabId);
 }
 
@@ -376,6 +445,12 @@ async function handle(msg, sender) {
 		case 'cc:newUserId':
 			await newUserId();
 			return { userId: await getUserId() };
+		case 'cc:report':
+			await reportShared(msg.key, msg.reason);
+			return { ok: true };
+		case 'cc:unreport':
+			await unreport(msg.key);
+			return { ok: true };
 		case 'cc:step':
 			return serially(() => recordStep(tabId, msg, sender));
 		case 'cc:finish':
@@ -390,7 +465,7 @@ async function handle(msg, sender) {
 			if (!rule || !['accept', 'reject'].includes(msg.action)) return { ok: false };
 			await deleteRules(replacedBy({ ...rule, action: msg.action }, await getRules()).map((r) => r.id));
 			await saveRule({ ...rule, action: msg.action });
-			await markDone(tabId, msg.action);
+			await markDone(tabId, msg.action, msg.id);
 			return { ok: true };
 		}
 		case 'cc:cancel':
@@ -398,7 +473,7 @@ async function handle(msg, sender) {
 			return { ok: true };
 		case 'cc:hit':
 			await recordHit(msg.id);
-			await markDone(tabId, msg.action);
+			await markDone(tabId, msg.action, msg.id);
 			return { ok: true };
 		// --- autoconsent ---
 		case 'init':
@@ -407,7 +482,10 @@ async function handle(msg, sender) {
 			return autoconsentEval(msg, sender);
 		case 'autoconsentDone':
 			// Autoconsent opts out unless the user prefers accepting (see autoconsentInit); a cosmetic rule only hid the banner.
-			return markDone(tabId, msg.isCosmetic ? '' : preferredAction((await getSettings()).choice));
+			return markDone(tabId, msg.isCosmetic ? '' : preferredAction((await getSettings()).choice), 'autoconsent', {
+				cmp: String(msg.cmp || ''),
+				cosmetic: !!msg.isCosmetic,
+			});
 		case 'autoconsentError':
 			console.warn('autoconsent error', msg.details);
 			return;
@@ -416,7 +494,7 @@ async function handle(msg, sender) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 	const fromOptions = sender.url?.startsWith(chrome.runtime.getURL('options.html'));
-	if (fromOptions && (msg.type === 'cc:syncNow' || msg.type === 'cc:newUserId')) {
+	if (fromOptions && ['cc:syncNow', 'cc:newUserId', 'cc:report', 'cc:unreport'].includes(msg.type)) {
 		handle(msg, sender).then(sendResponse, (e) => sendResponse({ error: String(e.message || e) }));
 		return true;
 	}

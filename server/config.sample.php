@@ -9,4 +9,8 @@ return [
 	'admin_password_hash' => '',
 	// Any long random string; used to hash IPs for per-day rate limiting. php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
 	'ip_secret' => '',
+	// Where reports of wrong shared rules are mailed (PHP mail(); at most one mail per rule per day). Empty: no mail.
+	'report_email' => '',
+	// The admin page's address, for the link in report mails, e.g. https://cookies.vrana.cz/admin.php
+	'admin_url' => '',
 ];

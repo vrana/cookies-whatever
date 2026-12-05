@@ -8,6 +8,17 @@ const LIMIT_WRITES_PER_IP = 500; // vote + unvote requests per IP hash per day
 const LIMIT_NEW_USERS_PER_IP = 10; // new random IDs per IP hash per day
 const LIMIT_VOTES_PER_USER = 200; // votes per user per day
 const MAX_NEXT_STEPS = 5; // clicks after the first one in a multi-step rule
+const REPORTS_TO_HIDE = 3; // open reports from distinct users that hide a rule until the admin decides
+// Ids of rules hidden by open reports, waiting for the admin; takes REPORTS_TO_HIDE as its parameter.
+const HIDDEN_BY_REPORTS = 'SELECT p.rule_id FROM reports p JOIN users pu ON pu.id = p.user_id AND pu.blocked = 0
+	WHERE p.dismissed = 0 GROUP BY p.rule_id HAVING COUNT(*) >= ?';
+// Keep in sync with REPORT_REASONS in src/share.js and the reports.reason ENUM.
+const REPORT_REASONS = [
+	'accepted' => 'It accepted instead of rejecting',
+	'rejected' => 'It rejected instead of accepting',
+	'wrong' => 'It clicked something else',
+	'broke' => 'It broke the page',
+];
 
 final class ApiError extends Exception {
 }
@@ -18,13 +29,13 @@ function config(): array {
 	if ($config === null) {
 		$file = __DIR__ . '/config.php';
 		$config = is_file($file) ? require $file : [];
-		foreach (['db_host' => 'CW_DB_HOST', 'db_name' => 'CW_DB_NAME', 'db_user' => 'CW_DB_USER', 'db_pass' => 'CW_DB_PASS', 'admin_password_hash' => 'CW_ADMIN_HASH', 'ip_secret' => 'CW_IP_SECRET'] as $key => $env) {
+		foreach (['db_host' => 'CW_DB_HOST', 'db_name' => 'CW_DB_NAME', 'db_user' => 'CW_DB_USER', 'db_pass' => 'CW_DB_PASS', 'admin_password_hash' => 'CW_ADMIN_HASH', 'ip_secret' => 'CW_IP_SECRET', 'report_email' => 'CW_REPORT_EMAIL', 'admin_url' => 'CW_ADMIN_URL'] as $key => $env) {
 			$value = getenv($env);
 			if ($value !== false) {
 				$config[$key] = $value;
 			}
 		}
-		$config += ['db_host' => 'localhost', 'db_name' => 'vr_cookies', 'db_user' => '', 'db_pass' => '', 'admin_password_hash' => '', 'ip_secret' => ''];
+		$config += ['db_host' => 'localhost', 'db_name' => 'vr_cookies', 'db_user' => '', 'db_pass' => '', 'admin_password_hash' => '', 'ip_secret' => '', 'report_email' => '', 'admin_url' => ''];
 	}
 	return $config;
 }
@@ -163,13 +174,25 @@ function rateLimit(string $ipHash, string $kind, int $limit): void {
 	q('INSERT INTO rate (ip_hash, day, kind, n) VALUES (?, CURDATE(), ?, 1) ON DUPLICATE KEY UPDATE n = n + 1', [$ipHash, $kind]);
 }
 
-function vote(string $user, mixed $rule, string $ipHash): string {
-	$r = normalizeRule($rule);
-	rateLimit($ipHash, 'write', LIMIT_WRITES_PER_IP);
+/** Create the user on first contact, within the per-IP limit of new IDs. */
+function ensureUser(string $user, string $ipHash): void {
 	if (!q('SELECT 1 FROM users WHERE id = ?', [$user])->fetchColumn()) {
 		rateLimit($ipHash, 'user', LIMIT_NEW_USERS_PER_IP);
 		q('INSERT IGNORE INTO users (id, created) VALUES (?, CURDATE())', [$user]);
 	}
+}
+
+function checkKey(mixed $key): string {
+	if (!is_string($key) || !preg_match('~^[0-9a-f]{64}$~', $key)) {
+		throw new ApiError('Invalid key');
+	}
+	return $key;
+}
+
+function vote(string $user, mixed $rule, string $ipHash): string {
+	$r = normalizeRule($rule);
+	rateLimit($ipHash, 'write', LIMIT_WRITES_PER_IP);
+	ensureUser($user, $ipHash);
 	$today = (int) q('SELECT COUNT(*) FROM votes WHERE user_id = ? AND created = CURDATE()', [$user])->fetchColumn();
 	if ($today >= LIMIT_VOTES_PER_USER) {
 		throw new ApiError('Too many votes today', 429);
@@ -186,15 +209,74 @@ function vote(string $user, mixed $rule, string $ipHash): string {
 }
 
 function unvote(string $user, mixed $key, string $ipHash): void {
-	if (!is_string($key) || !preg_match('~^[0-9a-f]{64}$~', $key)) {
-		throw new ApiError('Invalid key');
-	}
+	checkKey($key);
 	rateLimit($ipHash, 'write', LIMIT_WRITES_PER_IP);
 	q('DELETE v FROM votes v JOIN rules r ON r.id = v.rule_id WHERE r.rule_key = ? AND v.user_id = ?', [$key, $user]);
 }
 
 /**
- * All rules with at least one vote from a non-blocked user, excluding blocked rules.
+ * The user reports that a shared rule clicks the wrong thing. Reporting again replaces the reason and reopens a
+ * dismissed report. Returns the rule's id when the admin should be mailed: the first open report of the rule today.
+ */
+function report(string $user, mixed $key, mixed $reason, string $ipHash): ?int {
+	$key = checkKey($key);
+	if (!is_string($reason) || !isset(REPORT_REASONS[$reason])) {
+		throw new ApiError('Invalid reason');
+	}
+	rateLimit($ipHash, 'write', LIMIT_WRITES_PER_IP);
+	$ruleId = q('SELECT id FROM rules WHERE rule_key = ?', [$key])->fetchColumn();
+	if ($ruleId === false) {
+		throw new ApiError('Unknown rule', 404);
+	}
+	ensureUser($user, $ipHash);
+	$notified = (bool) q('SELECT 1 FROM reports WHERE rule_id = ? AND dismissed = 0 AND created = CURDATE()', [$ruleId])->fetchColumn();
+	q('INSERT INTO reports (rule_id, user_id, reason, created) VALUES (?, ?, ?, CURDATE())
+		ON DUPLICATE KEY UPDATE reason = VALUES(reason), dismissed = 0, created = VALUES(created)', [$ruleId, $user, $reason]);
+	return $notified ? null : (int) $ruleId;
+}
+
+/** Open reports of a rule by reason, from non-blocked users. */
+function openReports(int $ruleId): array {
+	$out = [];
+	foreach (q('SELECT p.reason, COUNT(*) AS n FROM reports p JOIN users u ON u.id = p.user_id AND u.blocked = 0
+		WHERE p.rule_id = ? AND p.dismissed = 0 GROUP BY p.reason ORDER BY n DESC, p.reason', [$ruleId]) as $row) {
+		$out[$row['reason']] = (int) $row['n'];
+	}
+	return $out;
+}
+
+/** Mail the admin about a reported rule, when config report_email is set. */
+function mailReport(int $ruleId): void {
+	$to = config()['report_email'];
+	$rule = q('SELECT host, selector, next FROM rules WHERE id = ?', [$ruleId])->fetch();
+	if ($to === '' || !$rule) {
+		return;
+	}
+	$text = (string) q('SELECT text FROM votes WHERE rule_id = ? GROUP BY text ORDER BY COUNT(*) DESC, text LIMIT 1', [$ruleId])->fetchColumn();
+	$votes = (int) q('SELECT COUNT(*) FROM votes WHERE rule_id = ?', [$ruleId])->fetchColumn();
+	$reports = openReports($ruleId);
+	$lines = ["Rule #$ruleId on $rule[host] was reported.", '', 'Button: ' . ($text !== '' ? $text : $rule['selector'])];
+	foreach ($rule['next'] !== null ? json_decode($rule['next'], true) : [] as $step) {
+		$lines[] = 'Then: ' . ($step['text'] !== '' ? $step['text'] : $step['selector']);
+	}
+	$lines[] = "Votes: $votes";
+	foreach ($reports as $reason => $n) {
+		$lines[] = 'Report: ' . REPORT_REASONS[$reason] . " ($n)";
+	}
+	if (array_sum($reports) >= REPORTS_TO_HIDE) {
+		$lines[] = 'Hidden from the shared list until you block it or dismiss the reports.';
+	}
+	if (config()['admin_url'] !== '') {
+		$lines[] = '';
+		$lines[] = config()['admin_url'] . "?id=$ruleId";
+	}
+	// The host is validated by normalizeRule() (letters, digits, dots, dashes), so it is safe in the subject.
+	mail($to, "Cookies Whatever: rule reported on $rule[host]", implode("
+", $lines), ['Content-Type' => 'text/plain; charset=utf-8']);
+}
+
+/**
+ * All rules with at least one vote from a non-blocked user, excluding blocked rules and rules with REPORTS_TO_HIDE open reports.
  * - `votes`: distinct users who taught this exact rule; `accept` / `reject`: how many of them classified it so.
  * - `action`: the majority classification ('' on a tie or when nobody classified it).
  * - `generic`: the rule is eligible and at least half of its voters want it used on other sites.
@@ -207,9 +289,9 @@ function exportRules(): array {
 		FROM rules r
 		JOIN votes v ON v.rule_id = r.id
 		JOIN users u ON u.id = v.user_id AND u.blocked = 0
-		WHERE r.blocked = 0
+		WHERE r.blocked = 0 AND r.id NOT IN (' . HIDDEN_BY_REPORTS . ')
 		GROUP BY r.id
-		ORDER BY r.id')->fetchAll();
+		ORDER BY r.id', [REPORTS_TO_HIDE])->fetchAll();
 	$texts = [];
 	foreach (q('SELECT v.rule_id, v.text, COUNT(*) AS n FROM votes v JOIN users u ON u.id = v.user_id AND u.blocked = 0 GROUP BY v.rule_id, v.text ORDER BY n DESC, v.text') as $row) {
 		$texts[$row['rule_id']] ??= $row['text'];

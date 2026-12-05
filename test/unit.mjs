@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { actionOfSteps, classifyStep, guessAction } from '../src/action.js';
 import { applicableShared, ruleKey } from '../src/share.js';
 import { pickOwn, replacedBy } from '../src/rules.js';
+import { autoconsentIssueUrl } from '../src/issue.js';
 
 let failures = 0;
 const pending = [];
@@ -56,6 +57,18 @@ test('applicableShared filters by the preferred action and counts its votes', ()
 	assert.equal(applicableShared(shared, 'b.test', [], 3, 'reject').length, 0, 'only 2 reject votes');
 	assert.equal(applicableShared(shared, 'b.test', [], 3, 'any').length, 1, 'any counts all 3');
 	assert.equal(applicableShared(shared, 'www.a.test', [{ host: 'a.test' }], 1, 'any').length, 0, 'own rule for the host wins');
+	assert.deepEqual(applicableShared(shared, 'a.test', [], 2, 'any', { 'a.testreject': 'wrong' }).map((x) => x.action), ['accept'], 'a reported rule is skipped');
+});
+
+test('autoconsentIssueUrl prefills an autoconsent issue with the host only', () => {
+	const clicked = new URL(autoconsentIssueUrl('example.com', { by: 'autoconsent', cmp: 'didomi', action: 'reject' }, { version: '1.2' }));
+	assert.equal(clicked.origin + clicked.pathname, 'https://github.com/duckduckgo/autoconsent/issues/new');
+	assert.equal(clicked.searchParams.get('title'), 'example.com: wrong action by didomi');
+	assert.match(clicked.searchParams.get('body'), /^Site: https:\/\/example\.com\/\nRule: didomi\nAction: reject\n/);
+	assert.match(clicked.searchParams.get('body'), /extension 1\.2,/);
+	assert.doesNotMatch(clicked.searchParams.get('body'), /Browser:/);
+	const missed = new URL(autoconsentIssueUrl('example.com', null));
+	assert.equal(missed.searchParams.get('title'), 'example.com: cookie popup not handled');
 });
 
 test('applicableShared generic rules', () => {

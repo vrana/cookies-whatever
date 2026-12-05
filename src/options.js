@@ -1,5 +1,5 @@
 import { deleteRules, eitherAction, exportData, getRules, getSettings, getStats, importData, saveRule, setSettings } from './rules.js';
-import { DATA_COLLECTION, consentGranted, effectiveVotes, getShared, getUserId } from './share.js';
+import { DATA_COLLECTION, REPORT_REASONS, consentGranted, effectiveVotes, getReported, getShared, getUserId } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 let consentNeeded = false; // Firefox 140+: uploading needs the browser's data consent
@@ -171,8 +171,8 @@ $('serverUrl').addEventListener('change', (e) => {
 });
 $('sharedFilter').addEventListener('input', renderShared);
 
-async function message(type) {
-	const res = await chrome.runtime.sendMessage({ type });
+async function message(type, data = {}) {
+	const res = await chrome.runtime.sendMessage({ type, ...data });
 	if (res?.error) throw new Error(res.error);
 	return res;
 }
@@ -201,10 +201,11 @@ $('newId').addEventListener('click', async () => {
 });
 
 async function renderShared() {
-	const [{ rules = [], fetched, error, tried }, settings] = await Promise.all([getShared(), getSettings()]);
+	const [{ rules = [], fetched, error, tried }, settings, reported] = await Promise.all([getShared(), getSettings(), getReported()]);
 	const applies = (r) =>
-		effectiveVotes(r, settings.choice) >= settings.minVotes ||
-		(r.generic && (r.genericVotes || 0) >= settings.minVotes && (eitherAction(settings.choice) || r.action === settings.choice));
+		!reported[r.key] &&
+		(effectiveVotes(r, settings.choice) >= settings.minVotes ||
+			(r.generic && (r.genericVotes || 0) >= settings.minVotes && (eitherAction(settings.choice) || r.action === settings.choice)));
 	let info = 'Shared rules are off.';
 	if (settings.useShared) {
 		info = fetched
@@ -218,7 +219,7 @@ async function renderShared() {
 	$('sharedCount').textContent = q ? `${shown.length} of ${rules.length}` : '';
 	const tbody = $('shared');
 	tbody.replaceChildren();
-	if (!shown.length) tbody.append(el('tr', {}, el('td', { colSpan: 8, className: 'empty', textContent: 'No shared rules.' })));
+	if (!shown.length) tbody.append(el('tr', {}, el('td', { colSpan: 9, className: 'empty', textContent: 'No shared rules.' })));
 	for (const r of shown.slice(0, 500)) {
 		const shadow = r.hosts?.length ? ` (shadow: ${r.hosts.join(' » ')})` : '';
 		tbody.append(
@@ -233,9 +234,32 @@ async function renderShared() {
 				el('td', { textContent: r.generic ? `yes (${r.genericVotes} across sites)` : '' }),
 				el('td', { className: 'num', textContent: r.votes }),
 				el('td', { textContent: applies(r) ? '✓' : '' }),
+				el('td', {}, reportCell(r.key, reported[r.key])),
 			),
 		);
 	}
+}
+
+/** Report a wrong shared rule (a reason select), or for a reported one: what was reported and "Use again". */
+function reportCell(key, reason) {
+	const fail = (err) => alert('Report failed: ' + err.message);
+	if (reason) {
+		return el(
+			'span',
+			{ title: REPORT_REASONS[reason] || '', textContent: 'Reported, not applied for you ' },
+			el('button', { textContent: 'Use again', onclick: () => message('cc:unreport', { key }).catch(fail) }),
+		);
+	}
+	const select = el(
+		'select',
+		{ className: 'report', title: 'Report this rule' },
+		el('option', { value: '', textContent: 'Report…' }),
+		...Object.entries(REPORT_REASONS).map(([value, textContent]) => el('option', { value, textContent })),
+	);
+	select.addEventListener('change', () => {
+		if (select.value) message('cc:report', { key, reason: select.value }).catch(fail);
+	});
+	return select;
 }
 
 $('export').addEventListener('click', async () => {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 //   GET  api.php?action=rules                         all rules with vote counts (ETag, cacheable)
 //   POST api.php?action=vote    {user, rule}          the user taught this rule
 //   POST api.php?action=unvote  {user, key}           the user deleted / replaced it
+//   POST api.php?action=report  {user, key, reason}   the shared rule clicks the wrong thing (REPORT_REASONS)
 
 require __DIR__ . '/../lib.php';
 
@@ -32,7 +33,7 @@ try {
 		echo $body;
 		exit;
 	}
-	if ($method !== 'POST' || !in_array($action, ['vote', 'unvote'], true)) {
+	if ($method !== 'POST' || !in_array($action, ['vote', 'unvote', 'report'], true)) {
 		respond(404, ['error' => 'Unknown action']);
 	}
 	$input = json_decode(file_get_contents('php://input') ?: '', true);
@@ -43,6 +44,17 @@ try {
 	$ipHash = ipHash($_SERVER['REMOTE_ADDR'] ?? '');
 	if ($action === 'vote') {
 		respond(200, ['ok' => true, 'key' => vote($user, $input['rule'] ?? null, $ipHash)]);
+	}
+	if ($action === 'report') {
+		$ruleId = report($user, $input['key'] ?? null, $input['reason'] ?? null, $ipHash);
+		if ($ruleId !== null) {
+			try {
+				mailReport($ruleId);
+			} catch (Throwable $e) {
+				error_log((string) $e); // the report is stored; a mail failure must not make the client retry
+			}
+		}
+		respond(200, ['ok' => true]);
 	}
 	unvote($user, $input['key'] ?? null, $ipHash);
 	respond(200, ['ok' => true]);

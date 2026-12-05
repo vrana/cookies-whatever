@@ -88,7 +88,10 @@ async function setQueue(pending) {
 /** Add a vote/unvote; a pending opposite operation for the same key cancels out. */
 async function enqueue(op) {
 	const queue = await getQueue();
-	const same = queue.findIndex((o, i) => o.key === op.key && !(i === 0 && sending?.key === o.key && sending.action === o.action));
+	const votes = ['vote', 'unvote'];
+	const same = votes.includes(op.action)
+		? queue.findIndex((o, i) => votes.includes(o.action) && o.key === op.key && !(i === 0 && sending?.key === o.key && sending.action === o.action))
+		: -1;
 	if (same >= 0) {
 		const prev = queue.splice(same, 1)[0];
 		if (prev.action === 'vote' && op.action === 'unvote') return setQueue(queue); // never reached the server
@@ -133,7 +136,8 @@ async function doFlush() {
 		if (!op) return;
 		try {
 			sending = op;
-			const data = await post(settings.serverUrl, op.action, op.action === 'vote' ? { user, rule: op.rule } : { user, key: op.key }).finally(
+			const body = op.action === 'vote' ? { user, rule: op.rule } : op.action === 'report' ? { user, key: op.key, reason: op.reason } : { user, key: op.key };
+			const data = await post(settings.serverUrl, op.action, body).finally(
 				() => (sending = null),
 			);
 			if (op.action === 'vote' && data?.key && data.key !== op.key) {
@@ -223,6 +227,43 @@ export async function newUserId() {
 	await flush();
 }
 
+// ---------- reports ----------
+
+/** Why a shared rule is wrong; the server stores these codes. */
+export const REPORT_REASONS = {
+	accepted: 'It accepted instead of rejecting',
+	rejected: 'It rejected instead of accepting',
+	wrong: 'It clicked something else',
+	broke: 'It broke the page',
+};
+
+const MAX_REPORTED = 100; // keys kept in one storage.sync item (8 KB quota)
+
+/** Shared rules this user reported, {key: reason}; they are not applied for this user. */
+export async function getReported() {
+	return (await chrome.storage.sync.get('reported')).reported || {};
+}
+
+/** Report a shared rule: stop applying it here at once and tell the server. */
+export async function reportShared(key, reason) {
+	if (!/^[0-9a-f]{64}$/.test(key) || !REPORT_REASONS[reason]) throw new Error('Invalid report');
+	const reported = await getReported();
+	delete reported[key];
+	reported[key] = reason; // newest last
+	const keys = Object.keys(reported);
+	for (const k of keys.slice(0, Math.max(0, keys.length - MAX_REPORTED))) delete reported[k];
+	await chrome.storage.sync.set({ reported });
+	await enqueue({ action: 'report', key, reason });
+	flush().catch((e) => console.warn(e));
+}
+
+/** Apply a reported rule again (local only: the report stays on the server). */
+export async function unreport(key) {
+	const reported = await getReported();
+	delete reported[key];
+	await chrome.storage.sync.set({ reported });
+}
+
 // ---------- download ----------
 
 export async function syncShared({ force = false } = {}) {
@@ -263,14 +304,15 @@ export function effectiveVotes(rule, choice) {
  * ('reject' | 'accept' | 'any' | 'accept-any'): the preferred action first, then most votes first.
  * With either action, a host's rules of the other action are only used when none of the preferred one applies.
  * Own rules win: shared host rules are skipped when the user has a rule for the host, shared generic rules when
- * the user has a rule with the same anchor.
+ * the user has a rule with the same anchor. Rules the user reported ({key: reason}) are skipped.
  */
-export function applicableShared(shared, host, ownRules, minVotes, choice) {
+export function applicableShared(shared, host, ownRules, minVotes, choice, reported = {}) {
 	const ownForHost = ownRules.some((r) => hostMatches(r.host, host));
 	const ownAnchors = new Set(ownRules.map(anchorOf).filter(Boolean));
 	const out = [];
 	const seenGeneric = new Set();
 	for (const r of shared) {
+		if (reported[r.key]) continue;
 		const votes = effectiveVotes(r, choice);
 		if (hostMatches(r.host, host)) {
 			if (!ownForHost && votes >= minVotes) out.push({ ...r, id: 's:' + r.key, rank: votes });

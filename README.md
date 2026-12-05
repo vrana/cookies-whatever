@@ -53,23 +53,25 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 - **Generic.** A shared rule is generic when its banner container looks consent-related **and** at least half of its voters kept *Generic* ticked.
 - **Applying.** Options → *Apply a shared rule once at least N different users taught it* (default 2). Your own rules always win over shared ones.
 - **Existing rules.** Rules taught before sharing existed, or before Accept/Reject, are classified from their text and uploaded at startup and on every sync. A rule whose action can't be guessed is uploaded once you choose Accept or Reject in the options page.
+- **Reporting.** If a shared rule clicks the wrong thing, right-click the toolbar icon → *Report a wrong click by a shared rule* and pick why (it accepted instead of rejecting, rejected instead of accepting, clicked something else, broke the page), or use *Report…* in the options page's shared rules list. The rule stops applying for you at once (*Use again* undoes that). Once 3 users have reported a rule, the server stops handing it out until the admin blocks it or dismisses the reports. Where the DuckDuckGo autoconsent fallback clicked the wrong thing or missed the popup, the same menu offers *Report … DuckDuckGo autoconsent…* instead, which opens a prefilled issue in the [autoconsent repository](https://github.com/duckduckgo/autoconsent/issues) for you to check and submit.
 - **Firefox.** Firefox requires opt-in consent before an extension sends browsing data, so sharing starts off there: the options page opens after install, and ticking *Share the rules I teach* shows Firefox's own consent prompt (data types `browsingActivity` and `websiteActivity`, both optional). Nothing is uploaded until it is granted. Using shared rules needs no consent, since it only downloads.
 - **Privacy.**
   - Users are random 128-bit IDs, stored in `chrome.storage.sync`, so your devices count as one user.
+  - A report contains only the rule's key (a hash of the rule), the reason and the ID.
   - An upload contains only the frame host, the container and button selectors, the button text (for each step of a multi-step rule), Accept/Reject, the generic flag and the ID. The page URL and the top-level site are never sent.
   - Hosts that look private (IP addresses, `localhost`, single-label names, `.local`, `.lan`, `.internal`, …) are never uploaded.
   - The rule list is downloaded as a whole every 6 hours and on "Sync now", so the server never learns which sites you visit.
   - The server stores dates only, never times. It keeps IP addresses only as a keyed hash for one day, for rate limiting.
-- **Admin.** `admin.php` lists rules with their votes and voters. From there you can block a single rule, or block a user, which ignores all of their votes.
+- **Admin.** `admin.php` lists rules with their votes, voters and open reports. From there you can block a single rule, block a user, which ignores all of their votes, or dismiss a rule's reports. *N reported* lists the rules waiting for a decision; a new report also sends an email to `report_email` (at most one a day per rule).
 
 ### Server deployment
 
 1. Point the document root of `cookies.vrana.cz` at `server/public/`. `lib.php` and `config.php` stay one level up, outside the web root. `index.html` is the public page about the extension, including the privacy policy (`#privacy`) that the extension stores ask for.
 2. Create the database `vr_cookies` and import `server/schema.sql`.
-3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) and a random `ip_secret`.
+3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) a random `ip_secret`, and `report_email` / `admin_url` for report emails (PHP `mail()`).
 4. Requires PHP 8.1+ with `pdo_mysql`.
 
-Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes, `002-rule-next-steps.sql` adds the further steps of multi-step rules).
+Upgrading an existing database: run the scripts in `server/migrations/` that haven't been applied yet, in order (e.g. `001-vote-action-generic.sql` adds Accept/Reject and the generic flag to votes, `002-rule-next-steps.sql` adds the further steps of multi-step rules, `003-reports.sql` adds reports of wrong rules).
 
 The admin page has no CSRF tokens. Instead, every POST must carry `Sec-Fetch-Site: same-origin`, and the session cookie is `SameSite=Strict`. The web server's own access logs on vrana.cz are outside this code.
 
@@ -100,7 +102,8 @@ Files:
 - `src/selector.js` – turns a clicked element into a rule and resolves a rule back to an element.
 - `src/action.js` – guesses Accept or Reject from a button's text and attributes.
 - `src/rules.js` – storage, host matching, import and export.
-- `src/share.js` – random ID, the vote/unvote upload queue, downloading shared rules, and merging them into replay.
+- `src/share.js` – random ID, the vote/unvote/report upload queue, reported rules, downloading shared rules, and merging them into replay.
+- `src/issue.js` – the prefilled GitHub issue for reporting the autoconsent fallback.
 - `server/` – the PHP API (`public/api.php`), admin (`public/admin.php`), logic (`lib.php`), schema and CLI test.
 - `src/options.*` – the options page.
 

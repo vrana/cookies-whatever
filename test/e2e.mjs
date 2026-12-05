@@ -139,7 +139,7 @@ await test('teach a button inside a cross-origin iframe', async () => {
 	assert.doesNotMatch(rule.selector, /x9f3k2|q2w7e5/, 'generated classes must not be used');
 	await page.waitForTimeout(300);
 	assert.equal(await page.locator('text=Accept or Reject?').count(), 0, 'no question when the action was guessed');
-	assert.deepEqual(await done(tabId), { action: 'reject' }, 'the icon shows Reject');
+	assert.deepEqual(await done(tabId), { action: 'reject', by: 'own' }, 'the icon shows Reject');
 	assert.equal(await badge(tabId), '', 'the icon replaces the badge');
 	// The click itself went through to the page.
 	assert.equal(await choice(page.frame({ url: /widget\.html/ })), 'reject');
@@ -153,7 +153,7 @@ await test('replay on reload (iframe)', async () => {
 	await waitFor(() => choice(frame), 'auto-click in iframe');
 	assert.equal(await choice(frame), 'reject');
 	const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
-	assert.deepEqual(await waitFor(() => done(tabId), 'icon state after replay'), { action: 'reject' });
+	assert.deepEqual(await waitFor(() => done(tabId), 'icon state after replay'), { action: 'reject', by: 'own' });
 });
 
 await test('same widget embedded in another page also works (rule keyed by frame host)', async () => {
@@ -205,7 +205,7 @@ await test('an unguessable button asks Accept or Reject', async () => {
 	assert.equal(await badge(tabId), 'OK', 'no icon until answered');
 	await page.locator('button[data-a=accept]').click();
 	await waitFor(async () => (await rules()).find((r) => r.host === 'ask.test').action === 'accept', 'action set to accept');
-	assert.deepEqual(await done(tabId), { action: 'accept' }, 'the icon shows Accept after answering');
+	assert.deepEqual(await done(tabId), { action: 'accept', by: 'own' }, 'the icon shows Accept after answering');
 });
 
 await test('two steps: Settings, then Reject all in the settings layer', async () => {
@@ -358,6 +358,27 @@ await test('autoconsent fallback initializes without errors', async () => {
 	await patchSettings(sw, { autoconsent: false });
 });
 
+await test('a click by autoconsent is reported as a prefilled GitHub issue', async () => {
+	const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: '*://nocmp.test/*' }))[0].id);
+	await sw.evaluate((id) => chrome.storage.session.set({ ['done:' + id]: { action: 'reject', by: 'autoconsent', cmp: 'didomi', cosmetic: false } }), tabId);
+	// Capture the new tab instead of opening GitHub.
+	const created = await sw.evaluate(async (id) => {
+		const create = chrome.tabs.create;
+		let props;
+		chrome.tabs.create = async (p) => (props = p);
+		try {
+			await globalThis.ccMenu('reportDdg', id);
+		} finally {
+			chrome.tabs.create = create;
+		}
+		return props;
+	}, tabId);
+	const u = new URL(created.url);
+	assert.equal(u.origin + u.pathname, 'https://github.com/duckduckgo/autoconsent/issues/new');
+	assert.equal(u.searchParams.get('title'), 'nocmp.test: wrong action by didomi');
+	assert.doesNotMatch(u.searchParams.get('body'), /plain\.html/, 'only the host, not the page address');
+});
+
 await test('options page renders rules with their action and saves the preference', async () => {
 	const errors = [];
 	const opts = await context.newPage();
@@ -432,6 +453,27 @@ if (php) {
 		assert.equal(await choice(frame), 'accept');
 		const stats = await other.sw.evaluate(async () => (await chrome.storage.local.get('stats')).stats);
 		assert.ok(Object.keys(stats).some((k) => k.startsWith('s:')), 'hit recorded under s:<key>');
+	});
+
+	await test('reporting a shared rule stops it here; enough reports hide it until the admin dismisses them', async () => {
+		const tabId = await other.sw.evaluate(async () => (await chrome.tabs.query({ url: '*://shop.test/*' }))[0].id);
+		const key = (await sharedRules()).find((r) => r.host === 'widget.test').key;
+		assert.equal((await other.sw.evaluate(async (id) => (await chrome.storage.session.get('done:' + id))['done:' + id], tabId))?.shared, key, 'the clicking shared rule is remembered');
+		await other.sw.evaluate((id) => globalThis.ccMenu('report:accepted', id), tabId);
+		await waitFor(async () => (await other.sw.evaluate(async () => (await chrome.storage.local.get('pending')).pending?.length || 0)) === 0, 'report sent', 10000);
+		await other.page.reload();
+		await other.page.waitForTimeout(2000);
+		assert.equal(await choice(other.page.frame({ url: /widget\.html/ })), null, 'reported rule not applied for the reporter');
+		assert.ok((await sharedRules()).some((r) => r.key === key), 'one report does not hide it for others');
+		for (const user of ['d'.repeat(32), 'e'.repeat(32)]) await post('report', { user, key, reason: 'wrong' });
+		assert.equal((await sharedRules()).some((r) => r.key === key), false, 'hidden after 3 reports');
+		const cookie = (await adminPost('', { password: ADMIN_PASSWORD })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+		const html = await (await fetch(adminUrl() + '?reported=1', { headers: { cookie } })).text();
+		const id = html.match(/name="action" value="dismiss_reports"><input type="hidden" name="id" value="(\d+)"/)?.[1];
+		assert.ok(id, 'reported rule listed in admin');
+		assert.equal((await adminPost(cookie, { action: 'dismiss_reports', id })).status, 303);
+		assert.ok((await sharedRules()).some((r) => r.key === key), 'back after dismissing');
+		await other.sw.evaluate(() => chrome.storage.sync.remove('reported')); // "Use again", for the following tests
 	});
 
 	await test('not applied below the threshold', async () => {

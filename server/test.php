@@ -44,7 +44,7 @@ function throwsApi(callable $fn, string $what): void {
 }
 function resetDb(): void {
 	q('SET FOREIGN_KEY_CHECKS = 0');
-	foreach (['votes', 'rules', 'users', 'rate'] as $t) {
+	foreach (['reports', 'votes', 'rules', 'users', 'rate'] as $t) {
 		q("DROP TABLE IF EXISTS $t");
 	}
 	q('SET FOREIGN_KEY_CHECKS = 1');
@@ -199,6 +199,36 @@ check('blocking a user ignores all their votes', function () use ($widget) {
 	eq(null, byKey(ruleKey('other.test', '#cookie-consent', [], $widget['selector'], '')), 'only voter blocked');
 	eq(3, byKey(ruleKey('widget.test', '#cookie-consent', [], $widget['selector'], ''))['genericVotes'], 'generic count without blocked user');
 	q('UPDATE users SET blocked = 0 WHERE id = ?', [uid(4)]);
+});
+
+check('reports: validation, one per user, hidden at REPORTS_TO_HIDE, dismissing brings it back', function () use ($widget, $ip) {
+	$key = vote(uid(50), ['host' => 'reported.test'] + $widget, $ip);
+	$rip = ipHash('203.0.113.9'); // reporters are new users: keep them off the voters' per-IP limit
+	throwsApi(fn() => report(uid(51), 'nope', 'wrong', $rip), 'bad key');
+	throwsApi(fn() => report(uid(51), $key, 'bogus', $rip), 'bad reason');
+	try {
+		report(uid(51), str_repeat('0', 64), 'wrong', $rip);
+		throw new Exception('unknown rule: expected ApiError');
+	} catch (ApiError $e) {
+		eq(404, $e->getCode(), 'unknown rule');
+	}
+	$id = (int) q('SELECT id FROM rules WHERE rule_key = ?', [$key])->fetchColumn();
+	eq($id, report(uid(51), $key, 'accepted', $rip), 'first report of the day: mail');
+	eq(null, report(uid(52), $key, 'wrong', $rip), 'second report: no mail');
+	eq(null, report(uid(51), $key, 'wrong', $rip), 'reporting again');
+	eq(['wrong' => 2], openReports($id), 'reporting again replaces the reason, not counted twice');
+	eq(1, byKey($key)['votes'] ?? null, 'two reports do not hide');
+	report(uid(53), $key, 'broke', $rip);
+	eq(null, byKey($key), 'hidden at ' . REPORTS_TO_HIDE);
+	q('UPDATE users SET blocked = 1 WHERE id = ?', [uid(53)]);
+	eq(1, byKey($key)['votes'] ?? null, "a blocked user's report does not count");
+	q('UPDATE users SET blocked = 0 WHERE id = ?', [uid(53)]);
+	eq(null, byKey($key), 'hidden again');
+	q('UPDATE reports SET dismissed = 1 WHERE rule_id = ?', [$id]); // admin: dismiss_reports
+	eq(1, byKey($key)['votes'] ?? null, 'back after dismissing');
+	eq([], openReports($id), 'no open reports');
+	eq($id, report(uid(54), $key, 'wrong', $rip), 'a report after dismissing is news: mail again');
+	eq(['wrong' => 1], openReports($id), 'a new report is open again');
 });
 
 check('rate limits', function () use ($widget) {

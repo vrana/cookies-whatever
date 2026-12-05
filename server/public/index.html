@@ -91,11 +91,12 @@
 <p>The extension works entirely in your browser. Sharing is the only part that talks to this server, and it is designed so that the server can't learn which sites you visit.</p>
 <ul>
 	<li><b>What is uploaded.</b> When you teach a rule, the extension sends it as your vote. A vote holds the host of the frame showing the banner (for example <code>widget.packeta.com</code>), the banner and button selectors, the button text (of each click, when a rule needs several), whether it means Accept or Reject, whether the rule may be used on other sites, and a random ID. Nothing else is sent: no page addresses, no list of the sites you visit, no history, no name or email.</li>
+	<li><b>Reports.</b> When you report a shared rule that clicked the wrong thing, the extension sends the rule's identifier (a hash of the rule), the reason you picked and your random ID. A report does tell the server that you saw that rule on its site, so nothing is sent unless you report.</li>
 	<li><b>Who you are.</b> The random ID is created by the extension and isn't linked to you. It syncs between your own browsers so that you count as one vote. The options page can switch to a new ID.</li>
 	<li><b>Private hosts are never sent.</b> IP addresses, <code>localhost</code>, intranet names, <code>.local</code>, <code>.lan</code>, <code>.internal</code> and similar stay on your computer.</li>
 	<li><b>Turning it off.</b> Sharing can be switched off in the options page; deleting a rule withdraws its vote. In Firefox nothing is uploaded until you allow it in Firefox's own consent prompt.</li>
 	<li><b>Downloading shared rules</b> fetches the whole list every few hours, the same for everyone, so it reveals nothing about what you browse.</li>
-	<li><b>What the server keeps.</b> Votes with the date (no time) they were cast. To limit abuse, it keeps a keyed hash of your IP address for one day, never the address itself. The hosting provider's web server may keep its usual access logs.</li>
+	<li><b>What the server keeps.</b> Votes and reports with the date (no time) they were made. To limit abuse, it keeps a keyed hash of your IP address for one day, never the address itself. The hosting provider's web server may keep its usual access logs.</li>
 	<li><b>No tracking.</b> This website sets no cookies and loads no analytics or third-party content.</li>
 </ul>
 <p>Rules that look wrong or abusive are blocked by the administrator. Questions: <a href="https://www.vrana.cz/">Jakub Vrána</a>, who runs this site.</p>
