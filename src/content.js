@@ -19,7 +19,12 @@ function frameHost() {
 }
 
 function send(msg) {
-	return chrome.runtime.sendMessage(msg).catch(() => null);
+	try {
+		return chrome.runtime.sendMessage(msg).catch(() => null);
+	} catch {
+		// The extension was reloaded or updated: this script is orphaned and its sendMessage throws synchronously.
+		return Promise.resolve(null);
+	}
 }
 
 function main() {

@@ -116,6 +116,15 @@ function sendToFrame(tabId, frameId, msg) {
 	chrome.tabs.sendMessage(tabId, msg, { frameId }).catch(() => {});
 }
 
+/**
+ * Reply to the document that sent a message. Where the browser reports documentId (Chrome, not Firefox), a reply
+ * can't reach a page that has replaced the sender in the same frame by now; that page never asked and only warns.
+ */
+function replyTo(sender, msg) {
+	const target = sender.documentId ? { documentId: sender.documentId } : { frameId: sender.frameId };
+	chrome.tabs.sendMessage(sender.tab.id, msg, target).catch(() => {});
+}
+
 async function arm(tabId) {
 	await chrome.storage.session.remove('rec:' + tabId);
 	await chrome.storage.session.set({ ['armed:' + tabId]: true });
@@ -390,23 +399,25 @@ async function autoconsentInit(msg, sender) {
 		heuristicMode: settings.heuristics ? (settings.choice === 'reject' ? 'reject' : 'tier2') : 'off',
 		enablePopupMutationObserver: true,
 	};
-	sendToFrame(tabId, frameId, { type: 'initResp', rules: bundle, config });
+	replyTo(sender, { type: 'initResp', rules: bundle, config });
 }
 
 async function autoconsentEval(msg, sender) {
-	const tabId = sender.tab.id;
-	const frameId = sender.frameId;
 	let result = false;
 	try {
 		const func = evalSnippets[msg.snippetId];
 		if (func) {
-			const [res] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, world: 'MAIN', func });
+			const [res] = await chrome.scripting.executeScript({
+				target: { tabId: sender.tab.id, ...(sender.documentId ? { documentIds: [sender.documentId] } : { frameIds: [sender.frameId] }) },
+				world: 'MAIN',
+				func,
+			});
 			result = res?.result;
 		}
 	} catch (e) {
 		console.warn('autoconsent eval failed', msg.snippetId, e);
 	}
-	sendToFrame(tabId, frameId, { id: msg.id, type: 'evalResp', result });
+	replyTo(sender, { id: msg.id, type: 'evalResp', result });
 }
 
 /**
