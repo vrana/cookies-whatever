@@ -1,7 +1,7 @@
 // Builds the unpacked extension into dist/.
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 
 const out = 'dist';
 rmSync(out, { recursive: true, force: true });
@@ -153,4 +153,54 @@ manifest.browser_specific_settings = {
 };
 writeFileSync(`${ff}/manifest.json`, JSON.stringify(manifest, null, '\t') + '\n');
 
-console.log('Built', out, ff);
+// ---- ZIPs to upload to the Chrome Web Store and addons.mozilla.org ----
+// manifest.json must be at the archive root and paths must use '/'. The fixed date makes builds reproducible.
+function zip(dir) {
+	const names = readdirSync(dir, { recursive: true, withFileTypes: true })
+		.filter((e) => e.isFile())
+		.map((e) => `${e.parentPath}/${e.name}`.slice(dir.length + 1).replaceAll('\\', '/'))
+		.sort();
+	const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
+	const locals = [];
+	const centrals = [];
+	let offset = 0;
+	for (const name of names) {
+		const data = readFileSync(`${dir}/${name}`);
+		const packed = deflateRawSync(data, { level: 9 });
+		const nameBuf = Buffer.from(name);
+		const fields = (h, at) => {
+			h.writeUInt16LE(20, at); // version needed
+			h.writeUInt16LE(0x0800, at + 2); // UTF-8 names
+			h.writeUInt16LE(8, at + 4); // deflate
+			h.writeUInt16LE(0, at + 6); // time
+			h.writeUInt16LE(DOS_DATE, at + 8);
+			h.writeUInt32LE(crc32(data), at + 10);
+			h.writeUInt32LE(packed.length, at + 14);
+			h.writeUInt32LE(data.length, at + 18);
+			h.writeUInt16LE(nameBuf.length, at + 22);
+		};
+		const local = Buffer.alloc(30);
+		local.writeUInt32LE(0x04034b50, 0);
+		fields(local, 4);
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(20, 4); // version made by
+		fields(central, 6);
+		central.writeUInt32LE(offset, 42);
+		locals.push(local, nameBuf, packed);
+		centrals.push(central, nameBuf);
+		offset += local.length + nameBuf.length + packed.length;
+	}
+	const cd = Buffer.concat(centrals);
+	const end = Buffer.alloc(22);
+	end.writeUInt32LE(0x06054b50, 0);
+	end.writeUInt16LE(names.length, 8);
+	end.writeUInt16LE(names.length, 10);
+	end.writeUInt32LE(cd.length, 12);
+	end.writeUInt32LE(offset, 16);
+	return Buffer.concat([...locals, cd, end]);
+}
+const zips = { 'cookies-whatever-chrome.zip': out, 'cookies-whatever-firefox.zip': ff };
+for (const [file, dir] of Object.entries(zips)) writeFileSync(file, zip(dir));
+
+console.log('Built', out, ff, ...Object.keys(zips));

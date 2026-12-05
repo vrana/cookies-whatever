@@ -6,7 +6,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 
 ## Commands
 
-- `npm run build`: esbuild bundles `src/` into `dist/`, copies autoconsent's `rules.json` and `compact-rules.json` into `dist/autoconsent/`, and generates the PNG icons in code (`build.mjs`, no image assets). Load `dist/` unpacked in Chrome.
+- `npm run build`: esbuild bundles `src/` into `dist/`, copies autoconsent's `rules.json` and `compact-rules.json` into `dist/autoconsent/`, and generates the PNG icons in code (`build.mjs`, no image assets). Load `dist/` unpacked in Chrome. It then zips `dist/` and `dist-firefox/` into `cookies-whatever-chrome.zip` and `cookies-whatever-firefox.zip` for uploading to the stores (a small ZIP writer in `build.mjs`).
 - `npm test`: builds, runs `test/unit.mjs` (pure functions, no browser), then `test/e2e.mjs` and `test/firefox.mjs`. Each is one script, not a test runner, so you can't pick individual tests. To run a subset, comment out `test(...)` blocks or run a file directly after a build.
   - `test/e2e.mjs` defaults to **Edge** (`BROWSER=msedge`) because branded Chrome ignores `--load-extension`. Other options are `BROWSER=chromium` (Playwright's Chromium) and `BROWSER_PATH=<exe>`. `HEADED=1` shows the browser window.
   - The test serves `test/fixtures/` on a random port and maps `*.test` to 127.0.0.1 with `--host-resolver-rules`. That makes `shop.test` and `widget.test` different sites. Rules are keyed by hostname and ignore the port, so fixtures need distinct hostnames, not distinct ports.
@@ -73,4 +73,4 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 
 ## Repo conventions
 
-- `dist/`, `dist-firefox/`, `node_modules/` and `server/config.php` are gitignored.
+- `dist/`, `dist-firefox/`, `*.zip`, `node_modules/` and `server/config.php` are gitignored.
