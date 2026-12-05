@@ -23,12 +23,20 @@ const REPORT_REASONS = [
 final class ApiError extends Exception {
 }
 
-/** config.php (outside the web root) overlaid with CW_* environment variables (used by tests). */
+/**
+ * config.php (outside the web root) overlaid with CW_* environment variables (used by tests).
+ * With CW_TEST set, the tests use config.php's credentials on the test database (test_db_name, default
+ * db_name + '_test') and never send mail.
+ */
 function config(): array {
 	static $config;
 	if ($config === null) {
 		$file = __DIR__ . '/config.php';
 		$config = is_file($file) ? require $file : [];
+		if (getenv('CW_TEST')) {
+			$config['db_name'] = $config['test_db_name'] ?? ($config['db_name'] ?? 'vr_cookies') . '_test';
+			$config['report_email'] = '';
+		}
 		foreach (['db_host' => 'CW_DB_HOST', 'db_name' => 'CW_DB_NAME', 'db_user' => 'CW_DB_USER', 'db_pass' => 'CW_DB_PASS', 'admin_password_hash' => 'CW_ADMIN_HASH', 'ip_secret' => 'CW_IP_SECRET', 'report_email' => 'CW_REPORT_EMAIL', 'admin_url' => 'CW_ADMIN_URL'] as $key => $env) {
 			$value = getenv($env);
 			if ($value !== false) {

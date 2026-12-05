@@ -13,4 +13,7 @@ return [
 	'report_email' => '',
 	// The admin page's address, for the link in report mails, e.g. https://cookies.vrana.cz/admin.php
 	'admin_url' => '',
+	// Database for npm test / php server/test.php, with the credentials above; its tables are dropped and recreated.
+	// Must end with _test. Default: db_name . '_test'.
+	// 'test_db_name' => 'vr_cookies_test',
 ];

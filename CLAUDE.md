@@ -11,12 +11,12 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
   - `test/e2e.mjs` defaults to **Edge** (`BROWSER=msedge`) because branded Chrome ignores `--load-extension`. Other options are `BROWSER=chromium` (Playwright's Chromium) and `BROWSER_PATH=<exe>`. `HEADED=1` shows the browser window.
   - The test serves `test/fixtures/` on a random port and maps `*.test` to 127.0.0.1 with `--host-resolver-rules`. That makes `shop.test` and `widget.test` different sites. Rules are keyed by hostname and ignore the port, so fixtures need distinct hostnames, not distinct ports.
   - The test can't click the toolbar icon. It starts teaching by calling `globalThis.ccArm()` in the service worker, a hook defined in `background.js`.
-  - The server and sharing tests run only when `CW_DB_USER` is set; `CW_DB_PASS` is also read, and `CW_DB_NAME` must end in `_test`. The run first does `php server/test.php`, which drops and recreates the tables, then starts `php -S` on `server/public/`. Test browsers map `cookies.vrana.cz` to `~NOTFOUND`, and `launch()` points `serverUrl` at the local server.
+  - The server and sharing tests run when `server/config.php` exists (or `CW_DB_USER` is set). With `CW_TEST` set (by `server/test.php` and `test/e2e.mjs`), `config()` uses config.php's credentials on `test_db_name`, default `db_name` + `_test`, and clears `report_email`; `CW_DB_*` variables still override. The name must end in `_test`; `server/test.php` creates the database if missing. The run first does `php server/test.php`, which drops and recreates the tables, then starts `php -S` on `server/public/`. Test browsers map `cookies.vrana.cz` to `~NOTFOUND`, and `launch()` points `serverUrl` at the local server.
   - `globalThis.ccSync()` in the service worker flushes queued votes and downloads the shared rules.
   - `globalThis.ccMenu(menuItemId, tabId)` runs a toolbar context menu item, e.g. `report:accepted`; tests can't open the menu.
   - `npm run build` also writes `dist-firefox/`: a copy of `dist/` with a Firefox manifest generated in `build.mjs` (`background.scripts`, gecko id, `strict_min_version` 140, `data_collection_permissions`).
   - `test/firefox.mjs` is a minimal WebDriver BiDi client (Node's built-in WebSocket) for the installed Firefox, not Playwright, which cannot load Firefox extensions. BiDi cannot navigate to `moz-extension:`; the test uses the options tab the extension opens on install, and needs `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` to evaluate there. Clicks inside a cross-origin iframe must target the iframe's own browsing context. `*.test` hosts are mapped with the `network.dns.localDomains` pref.
-- `php server/test.php` runs the server tests on their own, using the same env vars.
+- `php server/test.php` runs the server tests on their own, with the same settings.
 - There is no linter or formatter config. The code uses tabs and single quotes.
 
 ## Architecture

@@ -2,19 +2,25 @@
 declare(strict_types=1);
 
 // CLI test of the server logic against a real MariaDB/MySQL test database.
-//   CW_DB_NAME=vr_cookies_test CW_DB_USER=... CW_DB_PASS=... php server/test.php
-// The database name must end with _test: all tables are dropped and recreated.
+//   php server/test.php
+// Uses the credentials in server/config.php (or CW_DB_* environment variables) on the database test_db_name,
+// default db_name + '_test', created if missing. The name must end with _test: all tables are dropped and recreated.
 
 if (PHP_SAPI !== 'cli') {
 	exit;
 }
+putenv('CW_TEST=1'); // config.php's credentials, the test database
 require __DIR__ . '/lib.php';
 
-$name = config()['db_name'];
-if (!str_ends_with($name, '_test')) {
-	fwrite(STDERR, "Refusing to run against '$name': set CW_DB_NAME to a database ending with _test.\n");
+$c = config();
+$name = $c['db_name'];
+if (!str_ends_with($name, '_test') || !preg_match('~^\w+$~', $name)) {
+	fwrite(STDERR, "Refusing to run against '$name': the test database name must end with _test.\n");
 	exit(2);
 }
+// Create the test database on first run.
+(new PDO("mysql:host=$c[db_host];charset=utf8mb4", $c['db_user'], $c['db_pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]))
+	->exec("CREATE DATABASE IF NOT EXISTS `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
 
 resetDb();
 

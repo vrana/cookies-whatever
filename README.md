@@ -93,7 +93,7 @@ Branded Chrome ignores `--load-extension`, so the test defaults to **Edge** (`BR
 
 `test/firefox.mjs` drives an installed Firefox (`FIREFOX_PATH`, default `C:\Program Files\Mozilla Firefox\firefox.exe`; skipped if missing) over WebDriver BiDi with no extra packages. It installs `dist-firefox/` temporarily and checks teaching in a cross-origin iframe, replay, generic rules and that nothing is uploaded without data consent.
 
-The server and sharing tests run only when `CW_DB_USER` is set. They also read `CW_DB_PASS`, `CW_DB_HOST` and `CW_DB_NAME`, where the database name must end in `_test` and defaults to `vr_cookies_test`. The run starts with `php server/test.php`, which recreates the tables. The extension tests then use `php -S` serving `server/public/`. Test browsers resolve `cookies.vrana.cz` to nothing, so they can never reach production.
+The server and sharing tests run when `server/config.php` exists, using its credentials on the database `test_db_name` (default: `db_name` with `_test` appended, e.g. `vr_cookies_test`), which `php server/test.php` creates if missing. `CW_DB_USER`, `CW_DB_PASS`, `CW_DB_HOST` and `CW_DB_NAME` override them, or run the tests without a config.php. The database name must end in `_test`. The run starts with `php server/test.php`, which recreates the tables; tests never send report mail. The extension tests then use `php -S` serving `server/public/`. Test browsers resolve `cookies.vrana.cz` to nothing, so they can never reach production.
 
 Files:
 

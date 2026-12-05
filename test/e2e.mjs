@@ -24,8 +24,10 @@ const port = server.address().port;
 const url = (host, path) => `http://${host}.test:${port}/${path}`;
 
 // ---------- shared-rules server (optional) ----------
-// Runs when CW_DB_USER is set: server/test.php against CW_DB_NAME (default vr_cookies_test), then php -S on server/public.
-const dbEnv = process.env.CW_DB_USER ? { CW_DB_NAME: 'vr_cookies_test', CW_IP_SECRET: 'test', ...process.env } : null;
+// Runs when server/config.php exists or CW_DB_USER is set: server/test.php, then php -S on server/public.
+// CW_TEST makes config() use the test database (db_name + '_test') with config.php's credentials, and send no mail.
+const dbEnv =
+	existsSync(join(root, 'server', 'config.php')) || process.env.CW_DB_USER ? { CW_IP_SECRET: 'test', ...process.env, CW_TEST: '1' } : null;
 const ADMIN_PASSWORD = 'test';
 let php = null;
 let apiUrl = 'http://127.0.0.1:1/api.php'; // unreachable: sharing silently queues
@@ -43,7 +45,7 @@ if (dbEnv) {
 	for (let i = 0; i < 50 && !(await fetch(apiUrl + '?action=rules').catch(() => null)); i++) await new Promise((r) => setTimeout(r, 100));
 	console.log('\nextension tests:');
 } else {
-	console.log('CW_DB_USER not set: skipping server and sharing tests.\n');
+	console.log('No server/config.php or CW_DB_USER: skipping server and sharing tests.\n');
 }
 
 function freePort() {
