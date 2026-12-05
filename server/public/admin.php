@@ -76,6 +76,7 @@ function button(string $action, string $id, string $label): string {
 	.bar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
 	.panel { border: 1px solid #8885; border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
 	.err { color: #dc2626; }
+	.visit { text-decoration: none; padding: 0 3px; }
 </style>
 </head>
 <body>
@@ -159,7 +160,8 @@ if ($user !== '') {
 		?>
 		<tr class="<?= $r['blocked'] ? 'blocked' : '' ?>">
 			<td><?= (int) $r['id'] ?></td>
-			<td><a href="?host=<?= h(urlencode($r['host'])) ?>"><?= h($r['host']) ?></a></td>
+			<td><a href="?host=<?= h(urlencode($r['host'])) ?>" title="Show only this host"><?= h($r['host']) ?></a>
+				<a href="https://<?= h($r['host']) ?>/" target="_blank" rel="noopener noreferrer" class="visit" title="Visit the site">↗</a></td>
 			<td><code><?= h($r['container']) ?></code><?= $shadow ? '<br>shadow: <code>' . h(implode(' » ', $shadow)) . '</code>' : '' ?></td>
 			<td><code><?= h($r['selector']) ?></code></td>
 			<td><?= h($r['text']) ?></td>
