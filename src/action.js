@@ -6,7 +6,7 @@ const REJECT_TEXT = new RegExp(
 	[
 		'reject', 'decline', 'deny', 'refuse', 'disagree', 'opt[- ]?out', 'do not (?:accept|agree|consent)', "don'?t (?:accept|agree|allow)",
 		'(?:only|strictly) (?:necessary|essential|required)', '(?:necessary|essential|required)(?: cookies)? only', 'continue without',
-		'odmítn', 'odmietn', 'nesouhlas', 'nesúhlas', 'nezbytn', 'nevyhnutn', 'jen nutn', 'pouze nutn', 'bez souhlasu',
+		'odmítn', 'odmietn', 'zamítn', 'zamietn', 'nesouhlas', 'nesúhlas', 'nezbytn', 'nevyhnutn', 'jen nutn', 'pouze nutn', 'bez souhlasu',
 		'ablehn', 'verweiger', 'nur (?:notwendig|erforderlich|essenziell)', 'nicht zustimmen',
 		'refuser', 'tout refuser', 'continuer sans', 'rechazar', 'rifiut', 'weiger', 'afwijzen', 'odrzu', 'nie zgadzam',
 	].join('|'),
@@ -24,7 +24,8 @@ const ACCEPT_TEXT = new RegExp(
 // Opens settings rather than deciding ("Manage consent" would otherwise look like accept).
 const SETTINGS_TEXT = /settings|customi[sz]e|manage|preferences|more options|details|nastaven|přizpůsob|spravovat|einstellungen|anpassen|verwalten|paramètres|personnaliser|configur|impostazioni|instellingen|ustawienia/i;
 // Attribute values (ids, classes, data-testid, …): only unambiguous English words; "cookie"/"consent" appear everywhere.
-const REJECT_ATTR = /reject|decline|deny|refuse|necessary|essential|opt-?out/i;
+// Reject first: "disagree" contains "agree", "disallow" contains "allow".
+const REJECT_ATTR = /reject|decline|deny|refuse|disagree|disallow|necessary|essential|opt-?out/i;
 const ACCEPT_ATTR = /accept|agree|allow|opt-?in/i;
 
 /**

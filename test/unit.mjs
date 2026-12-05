@@ -20,7 +20,7 @@ function test(name, fn) {
 
 test('guessAction from button text', () => {
 	const cases = {
-		reject: ['Reject all', 'Decline', 'Deny', 'Only necessary', 'Necessary cookies only', 'Continue without accepting', 'Odmítnout vše', 'Nesouhlasím', 'Pouze nezbytné', 'Alle ablehnen', 'Nur notwendige', 'Tout refuser', 'Rechazar todo', 'Do not consent', 'Opt out', 'Opt-out', 'Optout'],
+		reject: ['Reject all', 'Decline', 'Deny', 'Only necessary', 'Necessary cookies only', 'Continue without accepting', 'Odmítnout vše', 'Nesouhlasím', 'Pouze nezbytné', 'Alle ablehnen', 'Nur notwendige', 'Tout refuser', 'Rechazar todo', 'Do not consent', 'Opt out', 'Opt-out', 'Optout', 'Zamítnout vše', 'Zamietnuť všetko'],
 		accept: ['Opt in', 'Opt-in', 'Accept all', 'Accept All Cookies', 'I agree', 'Allow all', 'OK', 'Got it!', 'Souhlasím', 'Přijmout vše', 'Rozumím', 'Alle akzeptieren', 'Einverstanden', "J'accepte", 'Aceptar', 'Consent', 'Continue'],
 		'': ['Settings', 'Nastavení', 'Manage consent', 'Customize', 'More options', 'Einstellungen', 'Close', '×', ''],
 	};
@@ -34,6 +34,8 @@ test('guessAction falls back to attributes', () => {
 	assert.equal(guessAction('', 'actionButton-accept accept'), 'accept');
 	assert.equal(guessAction('✓', 'btn cookie-consent__btn'), '', 'consent/cookie in attributes means nothing');
 	assert.equal(guessAction('Souhlasím', 'btn-deny'), 'accept', 'text wins over attributes');
+	assert.equal(guessAction('', 'btn-toggle-disagree didomi-button'), 'reject', 'disagree is not agree (Didomi)');
+	assert.equal(guessAction('', 'cookies-disallow'), 'reject');
 });
 
 const r = (o) => ({ key: o.host + (o.action || ''), container: '#cookie-consent', hosts: [], selector: 'button', text: '', generic: false, votes: 0, accept: 0, reject: 0, ...o });
