@@ -59,7 +59,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
 
 ### Server deployment
 
-1. Point the document root of `cookies.vrana.cz` at `server/public/`. `lib.php` and `config.php` stay one level up, outside the web root.
+1. Point the document root of `cookies.vrana.cz` at `server/public/`. `lib.php` and `config.php` stay one level up, outside the web root. `index.html` is the public page about the extension, including the privacy policy (`#privacy`) that the extension stores ask for.
 2. Create the database `vr_cookies` and import `server/schema.sql`.
 3. Copy `server/config.sample.php` to `server/config.php` and fill in the DB credentials, `admin_password_hash` (`php -r "echo password_hash('…', PASSWORD_DEFAULT);"`) and a random `ip_secret`.
 4. Requires PHP 8.1+ with `pdo_mysql`.
