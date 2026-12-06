@@ -1,0 +1,20 @@
+{
+	"_": "Buttons a rule must never click: deleting data, signing out, paying, sending. Used by src/action.js (teaching and replay) and server/lib.php (votes). text: regex fragments matched at the start of a word in the button text (case-insensitive, Unicode); attr: whole words in id, name, value, href, aria-label, title, data-action and in selectors.",
+	"text": [
+		"drop\\b", "truncate", "delet", "remove\\b", "erase", "destroy", "purge", "kill\\b", "execute\\b", "wipe\\b", "reset\\b",
+		"log ?out", "sign ?out", "unsubscribe", "cancel (?:my |the )?(?:subscription|account|order|membership|plan)", "close (?:my |the )?account",
+		"buy\\b", "pay\\b", "pay now", "purchase", "check ?out\\b", "place (?:my |the )?order", "order now", "send\\b", "transfer\\b", "subscribe\\b", "donate",
+		"smaz", "odstran", "vymaz", "odhlás", "odhlas", "zaplat", "koupit", "kúpiť", "objedn", "předplat", "predplat", "zrušit (?:účet|předplatné|objednávku)",
+		"lösch", "entfern", "abmeld", "auslogg", "kaufen", "bezahl", "kündig", "abonnier", "bestell",
+		"supprim", "déconnex", "déconnect", "achet", "payer", "commander\\b", "s'abonner",
+		"elimin", "borrar", "cerrar sesión", "comprar", "pagar\\b", "suscrib",
+		"cancella","acquist", "paga\\b", "abbonati",
+		"verwijder", "uitlog", "afmeld", "kopen\\b", "betal", "bestel", "abonneer",
+		"usuń", "usun\\b", "wyloguj", "kup\\b", "kupuj", "zapłać", "zaplac", "zamów", "zamow", "subskryb"
+	],
+	"attr": [
+		"drop", "truncate", "delete", "remove", "erase", "destroy", "purge", "kill", "execute", "wipe",
+		"logout", "log-out", "log_out", "signout", "sign-out", "sign_out", "unsubscribe", "subscribe",
+		"buy", "pay", "purchase", "checkout", "order", "send", "transfer", "donate"
+	]
+}

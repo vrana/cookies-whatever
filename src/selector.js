@@ -1,5 +1,7 @@
 // Pure DOM helpers: turning a clicked element into a replayable rule, and finding it again.
 
+import { attrsOf, classifyStep, dangerAttrsOf, isDangerous } from './action.js';
+
 const BANNER_WORDS = /cookie|consent|gdpr|cmp|privacy|onetrust|didomi|cookiebot|usercentrics|quantcast|truste|trustarc|cookielaw|sourcepoint|iubenda|klaro|osano|termly|complianz|borlabs/i;
 const CLICKABLE = 'button, a[href], [role=button], [role=link], input[type=submit], input[type=button], [onclick], label';
 const ATTRS = ['data-testid', 'data-test', 'data-qa', 'data-cy', 'data-selector', 'data-action', 'data-role', 'name', 'aria-label'];
@@ -232,4 +234,40 @@ export function anchorPresent(rule) {
 	} catch {
 		return false;
 	}
+}
+
+/** Whether an ancestor of `el` (across shadow roots) is named like a consent banner (id, class, aria-label). */
+function inConsentNamed(el) {
+	for (let node = el; node; node = node.parentElement || node.getRootNode?.().host) {
+		if (node.nodeType !== 1) continue;
+		if ([node.id, node.getAttribute('class'), node.getAttribute('aria-label')].some((v) => v && BANNER_WORDS.test(v))) return true;
+	}
+	return false;
+}
+
+const NOT_EDITABLE = /^(hidden|checkbox|radio|submit|button|reset|image)$/;
+
+/**
+ * Why a click on `el` must not be taught or replayed, or '' when it may be: a button that deletes, signs out or pays
+ * (Adminer's Drop), one asking "are you sure", or one submitting a form with fields to fill (Save in an edit form),
+ * unless that sits in a consent-named banner (sites built as one page-wide form).
+ */
+export function unsafeReason(el) {
+	const text = normText(el);
+	if (isDangerous(text, dangerAttrsOf(el))) return `"${text || el.getAttribute('name') || el.localName}" looks destructive`;
+	if (/\bconfirm\s*\(/.test(el.getAttribute('onclick') || '') || el.hasAttribute('data-confirm')) return 'it asks for confirmation';
+	const submits = (el.localName === 'button' && el.type === 'submit') || (el.localName === 'input' && /^(submit|image)$/.test(el.type));
+	if (submits && el.form && !inConsentNamed(el)) {
+		const editable = [...el.form.elements].some((f) => (f.localName === 'textarea' || f.localName === 'select' || (f.localName === 'input' && !NOT_EDITABLE.test(f.type))) && isVisible(f));
+		if (editable) return 'it submits a form';
+	}
+	return '';
+}
+
+/**
+ * Whether `el` looks like part of a consent banner: a known consent word in its text or attributes, a switch, or a
+ * consent-named ancestor. Shared rules come from strangers, so they only click such elements.
+ */
+export function consentLike(el, toggle = false) {
+	return toggle || !!classifyStep(normText(el), attrsOf(el)) || inConsentNamed(el);
 }

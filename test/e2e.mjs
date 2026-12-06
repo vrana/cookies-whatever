@@ -292,6 +292,51 @@ await test('Escape cancels picking', async () => {
 	assert.equal((await rules()).length, before);
 });
 
+const dbAdminFlags = () => page.evaluate(() => ({ ...document.body.dataset }));
+
+await test('Drop in a database admin is never remembered', async () => {
+	await page.goto(url('dbadmin', 'adminer.html'));
+	const before = (await rules()).length;
+	const tabId = await arm();
+	await page.click('input[name=drop]');
+	await page.locator('text=Not remembered').waitFor();
+	await page.click('input.save'); // Save in a form with fields to fill
+	await page.waitForTimeout(300);
+	assert.equal((await rules()).length, before, 'nothing recorded');
+	assert.equal(await badge(tabId), 'PICK', 'still teaching');
+	assert.equal((await dbAdminFlags()).dropped, '1', 'the click itself went through');
+	await page.keyboard.press('Escape');
+});
+
+await test('rules never click Drop; shared rules only click consent buttons', async () => {
+	const shared = (selector, text) => ({ key: 'k' + selector, host: 'dbadmin.test', container: null, hosts: [], selector, text, action: 'reject', generic: false, votes: 5, accept: 0, reject: 5 });
+	const saved = await sw.evaluate(() => chrome.storage.local.get('shared'));
+	await sw.evaluate(
+		(rules) => chrome.storage.local.set({ shared: { rules } }),
+		[shared('input[name="drop"]', 'Reject all'), shared('input[name="truncate"]', 'Truncate'), shared('button.export', 'Export'), shared('input.save', 'Save'), shared('#cookie-bar button.reject', 'Reject all')],
+	);
+	try {
+		await page.goto(url('dbadmin', 'adminer.html'));
+		await waitFor(async () => (await dbAdminFlags()).choice, 'the consent button is clicked');
+		await page.waitForTimeout(1500);
+		assert.deepEqual(await dbAdminFlags(), { choice: 'reject' }, 'only the consent button');
+		assert.ok(swLogs.some((l) => l.includes('refused to replay s:kinput[name="drop"]')), 'logged: ' + swLogs.join('\n'));
+		// Own rules (they win over shared ones) may click anything that isn't destructive.
+		await sw.evaluate(() =>
+			chrome.storage.sync.set({
+				'r:dbdrop': { id: 'dbdrop', host: 'dbadmin.test', container: null, hosts: [], selector: 'input[name="drop"]', text: 'Drop', action: 'reject', created: 1 },
+				'r:dbexport': { id: 'dbexport', host: 'dbadmin.test', container: null, hosts: [], selector: 'button.export', text: 'Export', action: 'reject', created: 1 },
+			}),
+		);
+		await page.reload();
+		await waitFor(async () => (await dbAdminFlags()).exported, 'own rule clicks Export');
+		await page.waitForTimeout(1500);
+		assert.equal((await dbAdminFlags()).dropped, undefined, 'own rule never clicks Drop');
+	} finally {
+		await sw.evaluate((saved) => Promise.all([chrome.storage.local.remove('shared'), chrome.storage.sync.remove(['r:dbdrop', 'r:dbexport'])]).then(() => chrome.storage.local.set(saved)), saved);
+	}
+});
+
 await test('a disabled site clicks nothing', async () => {
 	await patchSettings(sw, { disabledSites: ['layered.test'] });
 	try {

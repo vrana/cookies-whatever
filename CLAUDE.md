@@ -22,7 +22,7 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 ## Architecture
 
 **Messaging.** `content.js` runs at `document_start` in every frame (`all_frames`, `match_about_blank`, `match_origin_as_fallback`). It talks to `background.js` over `chrome.runtime` messages of two kinds:
-- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:step`, `cc:finish`, `cc:cancel`, `cc:hit` and `cc:setAction` from content; `cc:arm`, `cc:recording` and `cc:disarm` broadcast from the background; `cc:saved` sent from the background to the top frame (frameId 0).
+- Messages whose `type` starts with `cc:` belong to this extension and get a response through `sendResponse`: `cc:state`, `cc:step`, `cc:finish`, `cc:cancel`, `cc:hit`, `cc:unsafe` and `cc:setAction` from content; `cc:arm`, `cc:recording` and `cc:disarm` broadcast from the background; `cc:saved` and `cc:hint` sent from the background to the top frame (frameId 0).
 - Any other type belongs to the autoconsent protocol. Content sends `init`, `eval`, `autoconsentDone` and similar. The background replies with `initResp` and `evalResp`, sent back to the exact `frameId`.
 
 **Teaching.**
@@ -39,6 +39,17 @@ Cookies Whatever is a Chrome and Firefox MV3 extension. The user clicks the tool
 - `generic` is set when the anchor (the container, or failing that the first shadow host) matches the consent-word list `BANNER_WORDS`. A generic rule also runs on other hosts wherever its anchor is present.
 - `isStableToken` rejects generated ids and classes, such as `c2123`, `btn-x9f3k2` or `css-…`. Attribute selectors listed in `ATTRS` are preferred over classes.
 - A banner (`bannerOf()`: host + anchor) has at most one own rule per action. Teaching it again replaces the rule with the same action, an unknown action (`''`) only another unknown one (`replacedBy()`); answering Accept/Reject in the bar does the same. `pickOwn()` in `rulesFor()` replays one of them where both actions exist: `preferredAction(choice)`.
+
+**Safety.** No rule may click a destructive button, such as Drop in a database admin (`unsafeReason()` in `src/selector.js`):
+- Never clicked:
+  - a button whose text or `dangerAttrsOf()` match `server/danger.json` (`isDangerous()` in `src/action.js`);
+  - one asking for confirmation;
+  - a submit button of a form with visible fields to fill, unless it is inside a consent-named ancestor.
+- The picker doesn't record such a click (`cc:unsafe`; the background answers with `cc:hint`). The click itself still goes through to the page.
+- Replay skips such an element for own rules too.
+- Shared rules (`s:` ids) come from strangers, so they also need `consentLike()`: a consent word in the element's text or attributes, a switch, or a consent-named ancestor.
+- The server refuses votes whose text or selector (ids and attribute values, not classes) match `danger.json`. It also refuses a rule host that is a public suffix (`server/public_suffix_list.dat`, ICANN and private sections; refresh with `npm run psl`), an IP address or an intranet name. `exportRules()` skips stored rules that fail these checks.
+- `danger.json` is the single list for both sides (esbuild bundles it into the extension).
 
 **Storage.**
 - Each rule is its own `chrome.storage.sync` key (`r:<id>`), to stay under sync's 8 KB per-item quota.

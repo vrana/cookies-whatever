@@ -1,6 +1,6 @@
 // Unit tests for pure functions (no browser).
 import assert from 'node:assert/strict';
-import { actionOfSteps, classifyStep, guessAction } from '../src/action.js';
+import { actionOfSteps, classifyStep, guessAction, isDangerous } from '../src/action.js';
 import { applicableShared, ruleKey } from '../src/share.js';
 import { pickOwn, replacedBy } from '../src/rules.js';
 import { autoconsentIssueUrl } from '../src/issue.js';
@@ -29,6 +29,16 @@ test('guessAction from button text', () => {
 	for (const [expected, texts] of Object.entries(cases)) {
 		for (const t of texts) assert.equal(guessAction(t), expected, JSON.stringify(t));
 	}
+});
+
+test('isDangerous: never Drop, Delete, Log out, Pay; consent buttons pass', () => {
+	for (const t of ['Drop', 'Truncate', 'Delete account', 'Smazat', 'Odstranit', 'Odhlásit', 'Löschen', 'Abmelden', 'Supprimer', 'Usuń', 'Pay now', 'Jetzt kaufen', 'Unsubscribe', 'Log out'])
+		assert.equal(isDangerous(t), true, t);
+	for (const a of ['drop', 'logout', '/account/delete', 'btn-remove']) assert.equal(isDangerous('', a), true, a);
+	for (const t of ['Reject all', 'Accept all', 'Odmítnout vše', 'Zamítnout vše', 'Přijmout vše', 'Souhlasím', 'Uložit nastavení', 'Nur notwendige', 'Alle akzeptieren',
+		'Tout refuser', 'Rechazar todo', 'Rifiuta tutto', 'Salva ed esci', 'Accetta e chiudi', 'Personalizovat', 'Zobrazit podrobnosti', 'Weiter ohne Einwilligung', 'OK', '×'])
+		assert.equal(isDangerous(t), false, t);
+	for (const a of ['dropdown', 'onetrust-reject-all-handler', 'border', 'CybotCookiebotDialogBodyButtonDecline']) assert.equal(isDangerous('', a), false, a);
 });
 
 test('guessAction falls back to attributes', () => {

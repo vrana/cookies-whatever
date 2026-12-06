@@ -482,6 +482,11 @@ async function handle(msg, sender) {
 		case 'cc:cancel':
 			await serially(() => endTeaching(tabId));
 			return { ok: true };
+		case 'cc:unsafe':
+			// A click refused as destructive: while teaching (no rule id) the top frame says why it wasn't remembered.
+			console.warn('Cookies Whatever: refused to', msg.id ? `replay ${msg.id}` : 'remember a click', `on ${sender.url}:`, msg.reason);
+			if (!msg.id) await chrome.tabs.sendMessage(tabId, { type: 'cc:hint', text: `Not remembered: ${msg.reason}` }, { frameId: 0 }).catch(() => {});
+			return { ok: true };
 		case 'cc:hit':
 			await recordHit(msg.id);
 			await markDone(tabId, msg.action, msg.id);

@@ -1,5 +1,5 @@
 import AutoConsent from '@duckduckgo/autoconsent';
-import { anchorPresent, clickableFrom, describe, isToggleVisible, isVisible, resolve, toggleState } from './selector.js';
+import { anchorPresent, clickableFrom, consentLike, describe, isToggleVisible, isVisible, resolve, toggleState, unsafeReason } from './selector.js';
 import { hostMatches } from './rules.js';
 import { attrsOf, classifyStep } from './action.js';
 
@@ -34,6 +34,7 @@ function main() {
 	chrome.runtime.onMessage.addListener((msg) => {
 		if (msg.type === 'cc:arm') picker.arm(msg.steps);
 		else if (msg.type === 'cc:recording') picker.setSteps(msg.steps);
+		else if (msg.type === 'cc:hint') picker.flash(msg.text);
 		else if (msg.type === 'cc:saved') showSavedBar(msg);
 		else if (msg.type === 'cc:disarm') picker.disarm();
 		else if (!msg.type?.startsWith('cc:')) consent.receiveMessageCallback(msg);
@@ -87,6 +88,13 @@ function main() {
 				: 'Click the cookie-banner button to remember it · Esc cancels';
 			this.done.style.display = steps ? '' : 'none';
 		},
+		/** Show a message in the hint for a few seconds (top frame). */
+		flash(message) {
+			if (!this.text) return;
+			this.text.textContent = message;
+			clearTimeout(this.flashTimer);
+			this.flashTimer = setTimeout(() => this.setSteps(this.steps), 4000);
+		},
 		disarm() {
 			if (!this.armed) return;
 			this.armed = false;
@@ -139,6 +147,12 @@ function main() {
 			const now = performance.now();
 			if (picker.last?.el === el && now - picker.last.time < 500) return;
 			picker.last = { el, time: now };
+			// Never remember Drop, Delete, Log out, Pay… The click itself goes through: the user made it.
+			const unsafe = unsafeReason(el);
+			if (unsafe) {
+				send({ type: 'cc:unsafe', reason: unsafe });
+				return;
+			}
 			const step = describe(el);
 			if (!step) {
 				if (!picker.steps) {
@@ -297,6 +311,7 @@ function main() {
 				if (!hostMatches(rule.host, HOST) && !anchorPresent(rule)) continue;
 				const el = resolve(rule);
 				if (!el || !isVisible(el)) continue;
+				if (!this.safe(rule, el, false)) continue;
 				const early = clickEarly(el);
 				if (early) this.early.set(rule.id, { el: early, next: rule.next?.[0] });
 				if (rule.next?.length) this.progress.set(rule.id, { i: 0, until: now + STEP_TIMEOUT });
@@ -316,6 +331,7 @@ function main() {
 			const toggle = typeof step.checked === 'boolean';
 			const el = resolve(step);
 			if (!el || !(toggle ? isToggleVisible(el) : isVisible(el))) return;
+			if (!this.safe(rule, el, toggle)) return;
 			// A switch is clicked only when it isn't in the taught state yet, so replaying never turns it back on.
 			if (toggle) {
 				if (toggleState(el) !== step.checked) el.click(); // a native switch doesn't need the page's handlers
@@ -329,6 +345,18 @@ function main() {
 				this.progress.delete(rule.id);
 				this.finish(rule);
 			}
+		},
+		/**
+		 * Whether a rule may click `el`. Never anything destructive; a shared rule (from strangers) only a consent button.
+		 * A refused rule stops here for this page.
+		 */
+		safe(rule, el, toggle) {
+			const reason = unsafeReason(el) || (rule.id.startsWith('s:') && !consentLike(el, toggle) ? 'not a consent-banner button' : '');
+			if (!reason) return true;
+			this.progress.delete(rule.id);
+			this.done.add(rule.id);
+			send({ type: 'cc:unsafe', id: rule.id, reason });
+			return false;
 		},
 		finish(rule) {
 			this.done.add(rule.id);

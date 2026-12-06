@@ -24,6 +24,57 @@ final class ApiError extends Exception {
 }
 
 /**
+ * Whether a host is a public suffix (com, co.uk, github.io…) by the Public Suffix List, ICANN and private sections.
+ * A shared rule for one would apply on every site under it. Update the list with `npm run psl`.
+ */
+function isPublicSuffix(string $host): bool {
+	static $rules;
+	if ($rules === null) {
+		$rules = [];
+		foreach (file(__DIR__ . '/public_suffix_list.dat', FILE_IGNORE_NEW_LINES) as $line) {
+			$line = trim($line);
+			if ($line === '' || str_starts_with($line, '//')) {
+				continue;
+			}
+			$rules[$line] = true;
+			$ascii = function_exists('idn_to_ascii') ? idn_to_ascii(ltrim($line, '!*.')) : false;
+			if ($ascii) {
+				$rules[substr($line, 0, strlen($line) - strlen(ltrim($line, '!*.'))) . $ascii] = true;
+			}
+		}
+	}
+	if (!str_contains($host, '.') || isset($rules[$host])) {
+		return true; // the implicit rule "*": every TLD
+	}
+	$parent = substr($host, strpos($host, '.') + 1);
+	return isset($rules["*.$parent"]) && !isset($rules["!$host"]);
+}
+
+/** Hosts a shared rule may be for: a site, not a public suffix, an IP address or an intranet name (see isPrivateHost() in src/share.js). */
+function isRuleHost(string $host): bool {
+	return !preg_match('~^\d+(\.\d+){3}$|\.(local|localhost|lan|home|internal|intranet|corp|private)$~', $host) && !isPublicSuffix($host);
+}
+
+/** Patterns of buttons never to click (Drop, Delete, Log out, Pay…), shared with src/action.js: [text, selector]. */
+function dangerPatterns(): array {
+	static $patterns;
+	if ($patterns === null) {
+		$danger = json_decode(file_get_contents(__DIR__ . '/danger.json'), true, 512, JSON_THROW_ON_ERROR);
+		$patterns = [
+			'~(?<!\p{L})(?:' . implode('|', $danger['text']) . ')~iu',
+			'~(?<![a-z])(?:' . implode('|', $danger['attr']) . ')(?![a-z])~i',
+		];
+	}
+	return $patterns;
+}
+
+/** Whether a step clicks a destructive button, by its text or its selector's ids and attribute values (not classes: "drop-shadow"). */
+function isDangerousStep(array $step): bool {
+	[$text, $attr] = dangerPatterns();
+	return preg_match($text, $step['text'] ?? '') || preg_match($attr, preg_replace('~\.(?:\\\\.|[\w-])+~u', '', $step['selector'] ?? ''));
+}
+
+/**
  * config.php (outside the web root) overlaid with CW_* environment variables (used by tests).
  * With CW_TEST set, the tests use config.php's credentials on the test database (test_db_name, default
  * db_name + '_test') and never send mail.
@@ -136,6 +187,14 @@ function normalizeRule(mixed $rule): array {
 		}
 		return normalizeStep($step) + ['checked' => $checked];
 	}, $next);
+	if (!isRuleHost($host)) {
+		throw new ApiError('Invalid host');
+	}
+	foreach ([$rule, ...$next] as $step) {
+		if (isDangerousStep(normalizeStep($step))) {
+			throw new ApiError('Refused: not a consent-banner button');
+		}
+	}
 	$action = $rule['action'] ?? '';
 	if (!in_array($action, ['', 'accept', 'reject'], true)) {
 		throw new ApiError('Invalid action');
@@ -316,6 +375,11 @@ function exportRules(): array {
 	}
 	$out = [];
 	foreach ($rows as $row) {
+		// Rules stored before these checks existed.
+		$steps = [['selector' => $row['selector'], 'text' => $texts[$row['id']] ?? ''], ...json_decode($row['next'] ?? '[]', true)];
+		if (!isRuleHost($row['host']) || array_filter($steps, 'isDangerousStep')) {
+			continue;
+		}
 		[$votes, $accept, $reject] = [(int) $row['votes'], (int) $row['accept'], (int) $row['reject']];
 		$rule = [
 			'key' => $row['rule_key'],

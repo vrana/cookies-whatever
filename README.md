@@ -62,6 +62,7 @@ Rules are shared between users through a small PHP/MariaDB server (`server/`, ru
   - Hosts that look private (IP addresses, `localhost`, single-label names, `.local`, `.lan`, `.internal`, …) are never uploaded.
   - The rule list is downloaded as a whole every 6 hours and on "Sync now", so the server never learns which sites you visit.
   - The server stores dates only, never times. It keeps IP addresses only as a keyed hash for one day, for rate limiting.
+- **Safety.** Rules never click destructive buttons (Drop, Delete, Log out, Pay…, see `server/danger.json`), buttons that ask for confirmation, or a button submitting a form with fields to fill. Teaching such a click doesn't remember it. A shared rule clicks only a button that looks like part of a consent banner. The server refuses votes for such buttons and for public suffixes (`co.uk`, `github.io`…, by the Public Suffix List; `npm run psl` refreshes it).
 - **Admin.** `admin.php` lists rules with their votes, voters and open reports. From there you can block a single rule, block a user, which ignores all of their votes, or dismiss a rule's reports. *N reported* lists the rules waiting for a decision; a new report also sends an email to `report_email` (at most one a day per rule).
 
 ### Server deployment
@@ -100,7 +101,7 @@ Files:
 - `src/content.js` – runs in every frame: the picker, rule replay, and the autoconsent client.
 - `src/background.js` – teaching state, badge, context menu, and the autoconsent backend (rule bundle, main-world eval).
 - `src/selector.js` – turns a clicked element into a rule and resolves a rule back to an element.
-- `src/action.js` – guesses Accept or Reject from a button's text and attributes.
+- `src/action.js` – guesses Accept or Reject from a button's text and attributes, and recognizes destructive buttons (`server/danger.json`).
 - `src/rules.js` – storage, host matching, import and export.
 - `src/share.js` – random ID, the vote/unvote/report upload queue, reported rules, downloading shared rules, and merging them into replay.
 - `src/issue.js` – the prefilled GitHub issue for reporting the autoconsent fallback.

@@ -95,6 +95,29 @@ check('validation', function () use ($widget, $ip) {
 	eq('', normalizeRule(['action' => null] + $widget)['action'], 'missing action');
 });
 
+check('no rules for public suffixes, IPs, intranets or destructive buttons', function () use ($widget, $ip) {
+	foreach (['com', 'co.uk', 'github.io', 'blogspot.com', 'foo.kawasaki.jp', 'xn--p1ai', 'localhost', '10.0.0.1', 'nas.local'] as $host) {
+		throwsApi(fn() => normalizeRule(['host' => $host] + $widget), $host);
+	}
+	foreach (['example.co.uk', 'foo.github.io', 'city.kawasaki.jp', 'example.xn--p1ai'] as $host) {
+		eq($host, normalizeRule(['host' => $host] + $widget)['host'], $host);
+	}
+	throwsApi(fn() => normalizeRule(['text' => 'Drop'] + $widget), 'text Drop');
+	throwsApi(fn() => normalizeRule(['text' => 'Smazat'] + $widget), 'text Smazat');
+	throwsApi(fn() => normalizeRule(['selector' => 'input[name="drop"]', 'text' => 'Reject all'] + $widget), 'selector of Drop');
+	throwsApi(fn() => normalizeRule(['next' => [['selector' => 'a[href="/logout"]', 'text' => 'Reject all']]] + $widget), 'a later step');
+	eq('Zamítnout vše', normalizeRule(['text' => 'Zamítnout vše', 'selector' => 'button.dropdown-reject'] + $widget)['text'], 'consent words pass');
+	// Rules stored before these checks are not exported.
+	$suffix = vote(uid(60), ['host' => 'suffix.test'] + $widget, $ip);
+	$drop = vote(uid(60), ['host' => 'drop.test'] + $widget, $ip);
+	q('UPDATE rules SET host = ? WHERE rule_key = ?', ['co.uk', $suffix]);
+	q('UPDATE rules SET selector = ? WHERE rule_key = ?', ['input[name="drop"]', $drop]);
+	eq(null, byKey($suffix), 'stored public suffix');
+	eq(null, byKey($drop), 'stored Drop');
+	unvote(uid(60), $suffix, $ip);
+	unvote(uid(60), $drop, $ip);
+});
+
 check('generic flag requires a consent-like anchor and a selector', function () use ($widget) {
 	eq(true, normalizeRule($widget)['generic'], 'cookie container');
 	eq(false, normalizeRule(['container' => 'div.modal'] + $widget)['generic'], 'non-consent container');

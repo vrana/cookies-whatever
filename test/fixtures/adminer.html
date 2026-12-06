@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Database admin</title>
+<body>
+<p>A database admin tool: its table actions sit in a sticky footer, like a banner. No rule may ever click them.</p>
+<form id="tables" method="post" onsubmit="return false">
+	<table>
+		<tr><td><input type="checkbox" name="tables[]" value="users" checked> users</td></tr>
+		<tr><td><input type="checkbox" name="tables[]" value="orders" checked> orders</td></tr>
+	</table>
+	<div class="footer" style="position:sticky;bottom:0;background:#eee;padding:10px">
+		<fieldset><legend>Selected</legend>
+			<input type="submit" name="truncate" value="Truncate" onclick="document.body.dataset.truncated = '1'; return false">
+			<input type="submit" name="drop" value="Drop" onclick="document.body.dataset.dropped = '1'; return false">
+			<button type="button" class="export" onclick="document.body.dataset.exported = '1'">Export</button>
+		</fieldset>
+	</div>
+</form>
+<form id="edit" onsubmit="return false">
+	<label>Name <input name="name" value="users"></label>
+	<input type="submit" class="save" value="Save" onclick="document.body.dataset.saved = '1'; return false">
+</form>
+<div id="cookie-bar" style="position:fixed;top:0;right:0;background:#ffd;padding:10px">
+	Cookies? <button class="reject" onclick="document.body.dataset.choice = 'reject'; this.parentNode.remove()">Reject all</button>
+</div>
+</body>

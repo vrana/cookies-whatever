@@ -1,6 +1,21 @@
 // Classify a consent button as 'accept' or 'reject' ('' when unsure). Used as the initial guess when teaching;
 // the user confirms or switches it.
 
+import DANGER from '../server/danger.json' with { type: 'json' };
+
+// Buttons never to click (Drop, Delete, Log out, Pay…), shared with the server, which refuses such votes.
+const DANGER_TEXT = new RegExp(`(?<!\\p{L})(?:${DANGER.text.join('|')})`, 'iu');
+const DANGER_ATTR = new RegExp(`(?<![a-z])(?:${DANGER.attr.join('|')})(?![a-z])`, 'i');
+
+/**
+ * Whether a button deletes, signs out, pays or sends something.
+ * @param {string} text visible button text
+ * @param {string} attrs id, name, value, href, labels… (not classes: frameworks put any word there)
+ */
+export function isDangerous(text, attrs = '') {
+	return DANGER_TEXT.test(text || '') || DANGER_ATTR.test(attrs || '');
+}
+
 // Reject first: "nesouhlasím" contains "souhlas", "Alle ablehnen" vs. "Alle akzeptieren", etc.
 const REJECT_TEXT = new RegExp(
 	[
@@ -76,6 +91,11 @@ export function actionOfSteps(kinds, toggles) {
 		if (toggles.every((c) => c === true)) return 'accept';
 	}
 	return '';
+}
+
+/** Attribute values that say what an element does, for isDangerous(). */
+export function dangerAttrsOf(el) {
+	return ['id', 'name', 'value', 'href', 'formaction', 'aria-label', 'title', 'data-action'].map((a) => el.getAttribute?.(a) || '').join(' ');
 }
 
 /** Attribute values of an element worth classifying. */
