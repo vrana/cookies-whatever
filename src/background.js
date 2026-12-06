@@ -479,6 +479,12 @@ async function handle(msg, sender) {
 			await markDone(tabId, msg.action, msg.id);
 			return { ok: true };
 		}
+		case 'cc:forget':
+			// "Forget" in the bar after teaching: the click was a mistake.
+			await deleteRules([msg.id]);
+			await chrome.storage.session.remove('done:' + tabId);
+			await refreshBadge(tabId);
+			return { ok: true };
 		case 'cc:cancel':
 			await serially(() => endTeaching(tabId));
 			return { ok: true };

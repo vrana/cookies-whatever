@@ -265,7 +265,8 @@ await test('Done ends teaching with the steps so far', async () => {
 	assert.equal(rule.next, undefined);
 	assert.equal(rule.action, '');
 	await page.locator('text=Accept or Reject?').waitFor();
-	await sw.evaluate((id) => chrome.storage.sync.remove('r:' + id), rule.id); // a rule that only opens the settings is no use
+	await page.locator('button.forget').click(); // a rule that only opens the settings is no use
+	await waitFor(async () => !(await rules()).some((r) => r.id === rule.id), 'Forget deletes the rule');
 });
 
 await test('shadow DOM banner', async () => {

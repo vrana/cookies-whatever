@@ -199,7 +199,8 @@ function main() {
 			button { font: inherit; padding: 3px 12px; border-radius: 5px; border: 1px solid #888; background: #fff; color: #111; cursor: pointer; }
 			button.on { background: #16a34a; border-color: #16a34a; color: #fff; }
 			button.x { border: 0; padding: 0 4px; font-size: 16px; color: #666; background: none; }
-		</style><div class="bar"><span class="msg"></span><button data-a="reject">Reject</button><button data-a="accept">Accept</button><button class="x" title="Close">×</button></div>`;
+			button.forget { border-color: transparent; color: #666; text-decoration: underline; padding: 3px 4px; }
+		</style><div class="bar"><span class="msg"></span><button data-a="reject">Reject</button><button data-a="accept">Accept</button><button class="forget" title="Delete this rule: the click was a mistake">Forget</button><button class="x" title="Close">×</button></div>`;
 		const bar = root.querySelector('.bar');
 		const msg = root.querySelector('.msg');
 		const q = document.createElement('q');
@@ -224,6 +225,14 @@ function main() {
 			const b = e.target.closest('button');
 			if (!b) return;
 			if (b.classList.contains('x')) return close();
+			if (b.classList.contains('forget')) {
+				send({ type: 'cc:forget', id });
+				action = 'forgotten';
+				bar.classList.remove('ask');
+				msg.replaceChildren('Forgot ', q);
+				for (const other of root.querySelectorAll('button:not(.x)')) other.remove();
+				return autoClose(1500);
+			}
 			action = b.dataset.a;
 			render(action);
 			send({ type: 'cc:setAction', id, action });

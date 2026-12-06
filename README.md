@@ -37,6 +37,8 @@ A rule stores:
 - `next` – for a rule taught with several clicks, the further steps in order, each with its own `container`, `hosts`, `selector` and `text`, and `checked` for a switch. On replay each step waits up to 10 s for its button to appear.
 - `generic` – set when the container name looks consent-related. The rule is then also applied on **any** site where that container appears, so teaching one CookieFirst or Eshop-rychle banner covers every site that uses it. You can untick this in the options page.
 
+After teaching, a bar at the top shows what was remembered and lets you switch Accept/Reject, or *Forget* the rule if the click was a mistake.
+
 After a page loads, rules are retried on DOM changes for up to 20 s after the `load` event. Each rule clicks at most once per frame per page load.
 
 You can teach both Accept and Reject for one banner: teach one, then click the icon on the site again and teach the other. Teaching the same action again replaces the earlier rule. Where both are known, *Prefer to click* picks one (*Reject or Accept* picks Reject, *Accept or Reject* Accept); a banner with only one taught action keeps clicking it whatever the preference.
