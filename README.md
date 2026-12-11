@@ -15,6 +15,8 @@ Sites you haven't taught fall back to DuckDuckGo's [autoconsent](https://github.
 
 ## Install
 
+Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/mpfoaecpkhhklhakegifpejailemhmnj) (Chrome and Edge), or build it yourself:
+
 ```
 npm install
 npm run build
